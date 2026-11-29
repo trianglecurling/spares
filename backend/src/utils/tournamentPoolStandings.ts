@@ -5,6 +5,23 @@
 
 export type TournamentPhaseKind = 'bracket' | 'pool';
 
+/** Event points earned from a game in point spiel standings. */
+export type PointSpielSettings = {
+  /** Event points for winning the game. */
+  winPoints: number;
+  /** Event points for tying the game. */
+  tiePoints: number;
+  /** Event points for winning an end. */
+  endWinPoints: number;
+  /** Event points for each curling point scored. */
+  scorePointPoints: number;
+  /**
+   * Last end (1-based) that earns end-win and points-scored event points.
+   * Ends after this one do not. Null counts every recorded end.
+   */
+  mercyEnd: number | null;
+};
+
 export type PoolStandingsSettings = {
   /** Most standings points one team can earn in one game (e.g. 1 for W/L, 2 for 2-1-0). */
   pointsPossiblePerGame: number;
@@ -13,14 +30,32 @@ export type PoolStandingsSettings = {
   headToHead: boolean;
   tiebreakLabel: string;
   tiebreakLowerIsBetter: boolean;
+  /** Rank by event points calculated from end-by-end scores. */
+  usePointSpiel?: boolean;
+  pointSpiel?: Partial<PointSpielSettings>;
 };
 
-export const DEFAULT_POOL_STANDINGS_SETTINGS: PoolStandingsSettings = {
+export type ResolvedPoolStandingsSettings = Omit<PoolStandingsSettings, 'usePointSpiel' | 'pointSpiel'> & {
+  usePointSpiel: boolean;
+  pointSpiel: PointSpielSettings;
+};
+
+export const DEFAULT_POINT_SPIEL_SETTINGS: PointSpielSettings = {
+  winPoints: 5,
+  tiePoints: 2,
+  endWinPoints: 1,
+  scorePointPoints: 0.25,
+  mercyEnd: null,
+};
+
+export const DEFAULT_POOL_STANDINGS_SETTINGS: ResolvedPoolStandingsSettings = {
   pointsPossiblePerGame: 1,
   rankBy: 'points',
   headToHead: true,
   tiebreakLabel: 'Tiebreak',
   tiebreakLowerIsBetter: true,
+  usePointSpiel: false,
+  pointSpiel: DEFAULT_POINT_SPIEL_SETTINGS,
 };
 
 export type AdvancingStep =
@@ -72,7 +107,11 @@ export type TournamentPool = {
   entries: TournamentPoolEntry[];
 };
 
-/** Pool game standings points and tiebreak values, one per competitor slot. */
+/**
+ * Pool game standings points and tiebreak values, one per competitor slot.
+ * `points` records the game outcome used by brackets. Point spiel event points
+ * are calculated from end scores and are not stored here.
+ */
 export type TournamentGameStanding = {
   points: [number | null, number | null];
   tiebreak: [number | null, number | null];
@@ -210,8 +249,71 @@ export function poolsForPhase<P extends { phaseId: string; order: number }>(
   return draw.pools.filter((p) => p.phaseId === phaseId).sort((a, b) => a.order - b.order);
 }
 
-export function poolSettings(phase: Pick<TournamentPhase, 'standings'> | undefined): PoolStandingsSettings {
-  return { ...DEFAULT_POOL_STANDINGS_SETTINGS, ...(phase?.standings ?? {}) };
+export function poolSettings(phase: Pick<TournamentPhase, 'standings'> | undefined): ResolvedPoolStandingsSettings {
+  const raw = phase?.standings;
+  return {
+    ...DEFAULT_POOL_STANDINGS_SETTINGS,
+    ...raw,
+    usePointSpiel: raw?.usePointSpiel === true,
+    pointSpiel: {
+      ...DEFAULT_POINT_SPIEL_SETTINGS,
+      ...raw?.pointSpiel,
+    },
+  };
+}
+
+export function drawUsesPointSpiel(draw: {
+  phases: Array<Pick<TournamentPhase, 'kind' | 'standings'>>;
+}): boolean {
+  return draw.phases.some((phase) => phase.kind === 'pool' && poolSettings(phase).usePointSpiel);
+}
+
+function roundEventPoints(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+/** Event points and the game winner from end-by-end scores. Win and tie use every end. */
+export function pointSpielScoreForEnds(
+  settings: PointSpielSettings,
+  side0: readonly number[],
+  side1: readonly number[],
+): { eventPoints: [number, number]; outcome: 0 | 1 | 'tie' } | null {
+  if (side0.length === 0 || side0.length !== side1.length) return null;
+  let total0 = 0;
+  let total1 = 0;
+  for (let i = 0; i < side0.length; i++) {
+    total0 += side0[i] ?? 0;
+    total1 += side1[i] ?? 0;
+  }
+  const outcome: 0 | 1 | 'tie' = total0 > total1 ? 0 : total1 > total0 ? 1 : 'tie';
+  let p0 = outcome === 0 ? settings.winPoints : outcome === 'tie' ? settings.tiePoints : 0;
+  let p1 = outcome === 1 ? settings.winPoints : outcome === 'tie' ? settings.tiePoints : 0;
+  const mercy = settings.mercyEnd;
+  const counting =
+    mercy == null || !Number.isFinite(mercy)
+      ? side0.length
+      : Math.min(side0.length, Math.max(0, Math.floor(mercy)));
+  for (let i = 0; i < counting; i++) {
+    const a = side0[i] ?? 0;
+    const b = side1[i] ?? 0;
+    p0 += a * settings.scorePointPoints;
+    p1 += b * settings.scorePointPoints;
+    if (a > b) p0 += settings.endWinPoints;
+    else if (b > a) p1 += settings.endWinPoints;
+  }
+  return {
+    eventPoints: [roundEventPoints(p0), roundEventPoints(p1)],
+    outcome,
+  };
+}
+
+/** Event points for a completed end-by-end result. Incomplete or other result types do not count. */
+export function pointSpielScoreForResult(
+  settings: PointSpielSettings,
+  result: TournamentGameResult | undefined,
+): { eventPoints: [number, number]; outcome: 0 | 1 | 'tie' } | null {
+  if (!result || result.entryKind !== 'ends' || result.complete === false) return null;
+  return pointSpielScoreForEnds(settings, result.ends.side0, result.ends.side1);
 }
 
 export function isPoolPhaseGame(draw: Pick<PoolDrawShape, 'phases'>, game: Pick<DrawGameShape, 'phaseId'>): boolean {
@@ -434,7 +536,7 @@ export type PoolStandingsTable = {
 
 export type PhaseStandings = {
   phaseId: string;
-  settings: PoolStandingsSettings;
+  settings: ResolvedPoolStandingsSettings;
   /** All pool entries known and every counted game has points. */
   final: boolean;
   hasResults: boolean;
@@ -478,7 +580,7 @@ function cacheFor<T>(cache: WeakMap<object, Map<string, T>>, draw: object): Map<
 }
 
 function comparePrimary(a: TeamStats, b: TeamStats, settings: PoolStandingsSettings): number {
-  if (settings.rankBy === 'percentage') {
+  if (!settings.usePointSpiel && settings.rankBy === 'percentage') {
     if (a.pointsPossible === 0 && b.pointsPossible === 0) return 0;
     if (a.pointsPossible === 0) return 1;
     if (b.pointsPossible === 0) return -1;
@@ -689,9 +791,32 @@ function buildPhaseStandings(
         s.tiebreakCount += 1;
       }
     });
-    const pts = g.standing?.points;
     const s0 = sides[0];
     const s1 = sides[1];
+    if (settings.usePointSpiel) {
+      const scored = pointSpielScoreForResult(settings.pointSpiel, g.result);
+      if (!scored || s0 == null || s1 == null) {
+        markIncomplete(g, sides);
+        continue;
+      }
+      hasResults = true;
+      counted.push({ sides: [s0, s1], points: scored.eventPoints });
+      const outcomes: Array<[number, 'win' | 'loss' | 'tie', number]> = [
+        [s0, scored.outcome === 0 ? 'win' : scored.outcome === 'tie' ? 'tie' : 'loss', scored.eventPoints[0]],
+        [s1, scored.outcome === 1 ? 'win' : scored.outcome === 'tie' ? 'tie' : 'loss', scored.eventPoints[1]],
+      ];
+      for (const [id, outcome, earned] of outcomes) {
+        const s = stats.get(id);
+        if (!s) continue;
+        s.gamesPlayed += 1;
+        s.points += earned;
+        if (outcome === 'win') s.wins += 1;
+        else if (outcome === 'loss') s.losses += 1;
+        else s.ties += 1;
+      }
+      continue;
+    }
+    const pts = g.standing?.points;
     if (!pts || pts[0] == null || pts[1] == null || s0 == null || s1 == null) {
       markIncomplete(g, sides);
       continue;

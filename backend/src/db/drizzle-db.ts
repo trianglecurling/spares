@@ -125,6 +125,8 @@ type PgSchema = {
   eventRegistrationMembers: typeof pgSchema.eventRegistrationMembersPg;
   eventRegistrationFieldValues: typeof pgSchema.eventRegistrationFieldValuesPg;
   eventSpecialLinks: typeof pgSchema.eventSpecialLinksPg;
+  eventCoordinatorTeams: typeof pgSchema.eventCoordinatorTeamsPg;
+  eventCoordinatorTeamSlots: typeof pgSchema.eventCoordinatorTeamSlotsPg;
   volunteerPrograms: typeof pgSchema.volunteerProgramsPg;
   volunteerProgramManagers: typeof pgSchema.volunteerProgramManagersPg;
   donationCollections: typeof pgSchema.donationCollectionsPg;
@@ -293,6 +295,8 @@ export function getDrizzleDb(): { db: DrizzleDb; schema: DrizzleSchema } {
       eventRegistrationMembers: sqliteSchema.eventRegistrationMembersSqlite,
       eventRegistrationFieldValues: sqliteSchema.eventRegistrationFieldValuesSqlite,
       eventSpecialLinks: sqliteSchema.eventSpecialLinksSqlite,
+      eventCoordinatorTeams: sqliteSchema.eventCoordinatorTeamsSqlite,
+      eventCoordinatorTeamSlots: sqliteSchema.eventCoordinatorTeamSlotsSqlite,
       volunteerPrograms: sqliteSchema.volunteerProgramsSqlite,
       volunteerProgramManagers: sqliteSchema.volunteerProgramManagersSqlite,
       donationCollections: sqliteSchema.donationCollectionsSqlite,
@@ -450,6 +454,8 @@ export function getDrizzleDb(): { db: DrizzleDb; schema: DrizzleSchema } {
       eventRegistrationMembers: pgSchema.eventRegistrationMembersPg,
       eventRegistrationFieldValues: pgSchema.eventRegistrationFieldValuesPg,
       eventSpecialLinks: pgSchema.eventSpecialLinksPg,
+      eventCoordinatorTeams: pgSchema.eventCoordinatorTeamsPg,
+      eventCoordinatorTeamSlots: pgSchema.eventCoordinatorTeamSlotsPg,
       volunteerPrograms: pgSchema.volunteerProgramsPg,
       volunteerProgramManagers: pgSchema.volunteerProgramManagersPg,
       donationCollections: pgSchema.donationCollectionsPg,

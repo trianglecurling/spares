@@ -202,6 +202,26 @@ describe('registration resume targeting', () => {
     ).toBe('discounts');
   });
 
+  test('an existing regular season membership skips the membership step', () => {
+    expect(
+      resolvePostShellResumeStepFromPayment({
+        selection: { membershipOption: 'regular', experienceType: null },
+        icePrivilegesChoice: 'none',
+        existingSeasonMembership: 'regular',
+        knownExperienceYears: 0,
+      }),
+    ).toBe('experience');
+
+    expect(
+      resolvePostShellResumeStepFromPayment({
+        selection: { membershipOption: 'regular', experienceType: null },
+        icePrivilegesChoice: 'none',
+        existingSeasonMembership: 'regular',
+        knownExperienceYears: 3,
+      }),
+    ).toBe('basic-ice');
+  });
+
   test('post-shell resume falls back to membership after discounts are saved', () => {
     const draft = shellDraft({ status: 'shell_complete' });
 

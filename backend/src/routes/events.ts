@@ -113,6 +113,11 @@ import {
   type TournamentTeamRow,
 } from '../services/eventTournamentTeamsService.js';
 import {
+  listCoordinatorTeamRegistrants,
+  listCoordinatorTeamsForEvent,
+  replaceCoordinatorTeams,
+} from '../services/eventCoordinatorTeamsService.js';
+import {
   tournamentDrawStateSchema,
   tournamentGameResultSchema,
   tournamentGameStandingSchema,
@@ -163,6 +168,7 @@ interface EventFormattingSource {
   visibility: string;
   calendar_type_ids: string | null;
   tournament_format?: string | null;
+  team_management?: string | null;
   published: number;
   capacity: number | null;
   fee_minor: number;
@@ -249,6 +255,7 @@ const publicEventsQuerySchema = z.object({
 });
 
 const tournamentFormatSchema = z.enum(['fours', 'doubles']);
+const teamManagementSchema = z.enum(['registrant', 'coordinator']);
 
 const createEventSchema = z.object({
   title: z.string().min(1).max(300),
@@ -273,6 +280,7 @@ const createEventSchema = z.object({
   termsArticleId: z.number().int().nullable().optional(),
   calendarTypeIds: z.array(eventCalendarTypeIdSchema).optional(),
   tournamentFormat: tournamentFormatSchema.nullable().optional(),
+  teamManagement: teamManagementSchema.nullable().optional(),
   tournamentTeamsPublished: z.boolean().optional(),
   tournamentDrawPublished: z.boolean().optional(),
   pointOfContact: eventPointOfContactSchema,
@@ -1794,6 +1802,97 @@ export async function protectedEventRoutes(fastify: FastifyInstance): Promise<vo
     }
   );
 
+  const coordinatorTeamSlotSchema = z.object({
+    slotCode: z.string().min(1).max(40),
+    registrationId: z.number().int().positive().nullable(),
+  });
+  const coordinatorTeamsBodySchema = z.object({
+    teams: z.array(
+      z.object({
+        id: z.number().int().positive().nullable().optional(),
+        teamName: z.string().max(200),
+        slots: z.array(coordinatorTeamSlotSchema),
+      }),
+    ),
+  });
+
+  fastify.get<{ Params: { id: string } }>(
+    '/events/:id/coordinator-teams',
+    { schema: { tags: ['events'] } },
+    async (request, reply) => {
+      const eventId = parseInt(request.params.id, 10);
+      if (isNaN(eventId)) return sendApiError(reply, 400, 'Invalid event id');
+
+      const member = (request as AuthenticatedRequest).member as Member;
+      if (!(await canManageEvent(member, eventId))) {
+        return sendApiError(reply, 403, 'Forbidden');
+      }
+
+      try {
+        const [teams, registrants] = await Promise.all([
+          listCoordinatorTeamsForEvent(eventId),
+          listCoordinatorTeamRegistrants(eventId),
+        ]);
+        return {
+          teams: teams.map((team) => ({
+            id: team.id,
+            teamName: team.teamName,
+            sortOrder: team.sortOrder,
+            slots: team.slots.map((slot) => ({
+              slotCode: slot.slotCode,
+              registrationId: slot.registrationId,
+            })),
+          })),
+          registrants,
+        };
+      } catch (err) {
+        if (err instanceof EventServiceError) {
+          return sendApiError(reply, err.statusCode, err.message);
+        }
+        throw err;
+      }
+    },
+  );
+
+  fastify.put<{ Params: { id: string }; Body: unknown }>(
+    '/events/:id/coordinator-teams',
+    { schema: { tags: ['events'] } },
+    async (request, reply) => {
+      const eventId = parseInt(request.params.id, 10);
+      if (isNaN(eventId)) return sendApiError(reply, 400, 'Invalid event id');
+
+      const member = (request as AuthenticatedRequest).member as Member;
+      if (!(await canManageEvent(member, eventId))) {
+        return sendApiError(reply, 403, 'Forbidden');
+      }
+
+      const parsed = coordinatorTeamsBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return sendValidationError(reply, 'Invalid teams', parsed.error.flatten());
+      }
+
+      try {
+        const teams = await replaceCoordinatorTeams(eventId, parsed.data.teams);
+        return {
+          teams: teams.map((team) => ({
+            id: team.id,
+            teamName: team.teamName,
+            sortOrder: team.sortOrder,
+            slots: team.slots.map((slot) => ({
+              slotCode: slot.slotCode,
+              registrationId: slot.registrationId,
+            })),
+          })),
+        };
+      } catch (err) {
+        if (err instanceof EventServiceError) {
+          return sendApiError(reply, err.statusCode, err.message);
+        }
+        throw err;
+      }
+    },
+  );
+
   fastify.get<{ Params: { id: string } }>(
     '/events/:id/tournament-draw',
     { schema: { tags: ['events'] } },
@@ -3125,6 +3224,10 @@ function formatEventResponse(event: EventFormattingSource) {
     tournamentTeamsPublished: event.tournament_teams_published ?? 0,
     tournamentDrawPublished: event.tournament_draw_published ?? 0,
     tournamentFormat: normalizeTournamentFormat(event.tournament_format),
+    teamManagement:
+      event.team_management === 'coordinator' || event.team_management === 'registrant'
+        ? event.team_management
+        : null,
     capacity: event.capacity,
     feeMinor: event.fee_minor,
     memberFeeMinor: event.member_fee_minor ?? null,

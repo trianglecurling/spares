@@ -9,9 +9,9 @@ import {
   formatDonationMoney,
   normalizeSuggestedAmountsMinor,
   parseStoredSuggestedAmounts,
+  resolveDonationCollectionSlug,
   type DonationCollectionWindowStatus,
 } from '../utils/donationCollections.js';
-import { slugify } from '../utils/slugify.js';
 import { getCurrentDateString } from '../utils/time.js';
 import { config } from '../config.js';
 
@@ -324,7 +324,7 @@ async function replaceManagers(collectionId: number, managerIds: number[]): Prom
   }
 }
 
-function normalizeInput(input: DonationCollectionInput): {
+function normalizeInput(input: DonationCollectionInput, existingSlug?: string | null): {
   name: string;
   slug: string;
   causeName: string;
@@ -343,11 +343,11 @@ function normalizeInput(input: DonationCollectionInput): {
   if (!causeName || causeName.length > 160) {
     throw new DonationCollectionServiceError('Enter the fundraising cause.');
   }
-  const slugSource = input.slug?.trim() ? input.slug : name;
-  const slug = slugify(slugSource);
-  if (!slug) {
-    throw new DonationCollectionServiceError('Enter a slug.');
+  const resolvedSlug = resolveDonationCollectionSlug(input.slug, name, existingSlug);
+  if (!resolvedSlug.ok) {
+    throw new DonationCollectionServiceError(resolvedSlug.error);
   }
+  const slug = resolvedSlug.slug;
   const startDate = requireDateOnly(input.startDate, 'start date');
   const endDate = requireDateOnly(input.endDate, 'end date');
   if (endDate < startDate) {
@@ -475,12 +475,12 @@ export async function updateDonationCollection(
   }
   const { db, schema } = getDrizzleDb();
   const [existing] = await db
-    .select({ id: schema.donationCollections.id })
+    .select({ id: schema.donationCollections.id, slug: schema.donationCollections.slug })
     .from(schema.donationCollections)
     .where(eq(schema.donationCollections.id, collectionId))
     .limit(1);
   if (!existing) throw new DonationCollectionServiceError('Donation collection not found.', 404);
-  const normalized = normalizeInput(input);
+  const normalized = normalizeInput(input, existing.slug);
   await assertSlugAvailable(normalized.slug, collectionId);
   await db
     .update(schema.donationCollections)

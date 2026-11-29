@@ -16,6 +16,7 @@ import {
   summarizeResultTypeChange,
   TOURNAMENT_RESULT_TYPE_OPTIONS,
 } from '../../utils/tournamentResultType';
+import { drawUsesPointSpiel } from '../../utils/tournamentDrawPhases';
 
 const ROCK_COLOR_MODE_OPTIONS: Array<{
   value: TournamentRockColorMode;
@@ -71,6 +72,7 @@ export default function ScorekeeperSettingsDialog({
   const [selectedRockColorMode, setSelectedRockColorMode] =
     useState<TournamentRockColorMode>(currentRockColorMode);
   const [resetting, setResetting] = useState(false);
+  const pointSpielRequiresEnds = drawUsesPointSpiel(draw);
 
   useEffect(() => {
     if (open) {
@@ -148,19 +150,28 @@ export default function ScorekeeperSettingsDialog({
             Choose how results are recorded for all two-sided games in this event. Competitions with
             three or more teams always use per-competitor scores.
           </p>
-          <FormField label="Result type" htmlFor={resultTypeId}>
+          <FormField
+            label="Result type"
+            htmlFor={resultTypeId}
+            helperText={
+              pointSpielRequiresEnds
+                ? 'End-by-end scoring is required because a pool uses point spiel standings.'
+                : undefined
+            }
+          >
             <ChoiceInput<TournamentResultType>
               inputId={resultTypeId}
               listboxLabel="Result type"
               layout="block"
+              disabled={pointSpielRequiresEnds}
               options={TOURNAMENT_RESULT_TYPE_OPTIONS.map((o) => ({
                 value: o.value,
                 label: o.label,
                 description: o.description,
               }))}
-              value={selectedResultType}
+              value={pointSpielRequiresEnds ? 'ends' : selectedResultType}
               onChange={(v) => {
-                if (v == null || Array.isArray(v)) return;
+                if (pointSpielRequiresEnds || v == null || Array.isArray(v)) return;
                 setSelectedResultType(v);
               }}
             />

@@ -48,6 +48,7 @@ export type RegistrationMembershipPaymentResumeShape = {
   hasLifetimeMembership?: boolean;
   knownExperienceYears?: number;
   noMembershipEligible?: boolean;
+  existingSeasonMembership?: 'regular' | 'social' | 'junior_recreational' | null;
 };
 
 export const REGISTRATION_FLOW_STEPS = new Set([
@@ -274,6 +275,10 @@ export function resolvePostShellResumeStepFromPayment(
   }
 
   if (payment.hasLifetimeMembership) {
+    return (payment.knownExperienceYears ?? 0) > 0 ? 'basic-ice' : 'experience';
+  }
+
+  if (payment.existingSeasonMembership === 'regular') {
     return (payment.knownExperienceYears ?? 0) > 0 ? 'basic-ice' : 'experience';
   }
 

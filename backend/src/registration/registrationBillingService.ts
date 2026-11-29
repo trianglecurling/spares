@@ -37,6 +37,8 @@ import {
   registrationBalanceMinor,
   remainingDueMinor,
 } from './registrationBillingMath.js';
+import { loadHeldSeasonMembershipsForMembers } from './existingSeasonMembership.js';
+import { resolveExistingSeasonMembership, type SeasonMembershipTypeName } from '../utils/seasonMembershipRank.js';
 
 const ENTERED_PLAY_IN_TEAM_STATUSES = ['entered'] as const;
 
@@ -357,6 +359,7 @@ function stubBillingContext(input: {
     nameTagReplacementQuantity: number | null;
     hasLifetimeMembership: boolean;
     dateOfBirth: string | null;
+    existingSeasonMembership?: SeasonMembershipTypeName | null;
   };
   selections: RegistrationSelectionInput[];
   chargedLeagueIds: number[];
@@ -378,6 +381,10 @@ function stubBillingContext(input: {
     },
     submittedByMemberId: input.registration.submittedByMemberId,
     membershipOption,
+    existingSeasonMembership: input.registration.existingSeasonMembership ?? null,
+    isSocialToRegularUpgrade:
+      input.registration.existingSeasonMembership === 'social' &&
+      (membershipOption === 'regular' || membershipOption === 'regular_spare_only'),
     experience: {
       type: 'none_or_minimal',
       selfReportedYears: null,
@@ -741,6 +748,18 @@ export async function listStaffRegistrationBilling(input: {
     );
   }
 
+  const billingMemberIds = [
+    ...new Set(
+      registrationRows
+        .map((row) => row.curlerMemberId)
+        .filter((memberId): memberId is number => memberId != null),
+    ),
+  ];
+  const heldSeasonMemberships = await loadHeldSeasonMembershipsForMembers({
+    seasonId: session.seasonId,
+    memberIds: billingMemberIds,
+  });
+
   const season: RegistrationContext['season'] = {
     id: session.seasonId,
     name: session.seasonName ?? '',
@@ -781,6 +800,15 @@ export async function listStaffRegistrationBilling(input: {
         nameTagReplacementQuantity: row.nameTagReplacementQuantity,
         hasLifetimeMembership: (row.lifetimeMember ?? 0) === 1,
         dateOfBirth: row.dateOfBirth ? String(row.dateOfBirth) : null,
+        existingSeasonMembership:
+          row.curlerMemberId == null
+            ? null
+            : resolveExistingSeasonMembership(
+                heldSeasonMemberships.filter(
+                  (membership) =>
+                    membership.memberId === row.curlerMemberId && membership.sourceRegistrationId !== row.id,
+                ),
+              ),
       },
       selections: selectionsByRegistration.get(row.id) ?? [],
       chargedLeagueIds,

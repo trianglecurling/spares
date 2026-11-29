@@ -4,6 +4,7 @@ import { getDrizzleDb } from '../db/drizzle-db.js';
 import type { EventRegistrationStatus } from '../db/drizzle-schema.js';
 import { hasDirectRegistrationCapacity } from './eventCapacityLogic.js';
 import { getEventById, getRegistrationById, listEventsInTransferGroup } from './eventService.js';
+import { vacateCoordinatorTeamSlotForRegistration } from './eventCoordinatorTeamsService.js';
 import { isArchivedAt } from '../utils/softDelete.js';
 
 export class EventTransferServiceError extends Error {
@@ -358,6 +359,8 @@ export async function transferRegistration(input: {
   if (remappedValues.length > 0) {
     await db.insert(schema.eventRegistrationFieldValues).values(remappedValues);
   }
+
+  await vacateCoordinatorTeamSlotForRegistration(registration.id);
 
   await db
     .update(schema.eventRegistrations)

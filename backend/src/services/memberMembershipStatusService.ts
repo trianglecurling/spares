@@ -7,6 +7,7 @@ import type { SeasonMembershipStatusSqlite } from '../db/drizzle-schema.js';
 import { isAdmin, isServerAdmin } from '../utils/auth.js';
 import { getCurrentDateStringAsync } from '../utils/time.js';
 import type { Member, MemberMembershipStatus } from '../types.js';
+import { preferredHeldSeasonMembership } from '../utils/seasonMembershipRank.js';
 
 const ACTIVE_MEMBERSHIP_STATUSES: SeasonMembershipStatusSqlite[] = ['pending', 'active'];
 
@@ -94,18 +95,14 @@ async function loadLatestActiveSeasonMembership(memberId: number, today: string)
         gte(schema.seasonMemberships.ends_at, todayValue as never),
       ),
     )
-    .orderBy(desc(schema.seasonMemberships.ends_at))
-    .limit(1);
+    .orderBy(desc(schema.seasonMemberships.ends_at));
 
-  const row = rows[0];
-  if (!row) return null;
-  const endsAt = normalizeDateString(row.endsAt);
-  if (!endsAt) return null;
-  return {
-    membershipType: row.membershipType,
-    status: row.status,
-    endsAt,
-  };
+  const normalized = rows.flatMap((row) => {
+    const endsAt = normalizeDateString(row.endsAt);
+    if (!endsAt) return [];
+    return [{ membershipType: row.membershipType, status: row.status, endsAt }];
+  });
+  return preferredHeldSeasonMembership(normalized);
 }
 
 async function resolveCurrentSessionId(today: string): Promise<number | null> {
@@ -257,13 +254,26 @@ export function memberHasActiveMembershipCondition(schema: DrizzleSchema, today:
   );
 }
 
-/** SQL: member does not have an active social season membership. */
+/**
+ * SQL: member is not social-only.
+ * A social row remains after a regular upgrade, so a regular or junior
+ * recreational membership for the same season means they are not social.
+ */
 export function memberIsNotSocialCondition(schema: DrizzleSchema, today: string) {
-  return sql`NOT EXISTS (
-    SELECT 1 FROM season_memberships sm
-    WHERE sm.member_id = ${schema.members.id}
-      AND sm.status IN ('pending', 'active')
-      AND sm.ends_at >= ${today}
-      AND sm.membership_type = 'social'
+  return sql`(
+    NOT EXISTS (
+      SELECT 1 FROM season_memberships sm
+      WHERE sm.member_id = ${schema.members.id}
+        AND sm.status IN ('pending', 'active')
+        AND sm.ends_at >= ${today}
+        AND sm.membership_type = 'social'
+    )
+    OR EXISTS (
+      SELECT 1 FROM season_memberships sm
+      WHERE sm.member_id = ${schema.members.id}
+        AND sm.status IN ('pending', 'active')
+        AND sm.ends_at >= ${today}
+        AND sm.membership_type IN ('regular', 'junior_recreational')
+    )
   )`;
 }

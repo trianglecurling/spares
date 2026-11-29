@@ -20,6 +20,7 @@ import {
 import {
   RegistrationMembershipPaymentValidationError,
   getGuestMembershipPaymentPreview,
+  isFirstSessionOfSeason,
   getPublicRegistrationDiscountSettings,
   getPublicRegistrationMembershipFees,
   getRegistrationMembershipPaymentPayload,
@@ -473,12 +474,18 @@ export async function publicRegistrationShellRoutes(fastify: FastifyInstance) {
           ? await getEffectiveRegistrationWindow(query.seasonId, query.sessionId, { earlyAccessUnlocked })
           : await getDefaultRegistrationWindow({ earlyAccessUnlocked });
         if (!window) return sendApiError(reply, 404, 'Registration window not found');
-        const [previousRegistrationSessionDisplayName, availableDiscounts, membershipFees, leagueProcessingActive] =
-          await Promise.all([
+        const [
+          previousRegistrationSessionDisplayName,
+          availableDiscounts,
+          membershipFees,
+          leagueProcessingActive,
+          firstSessionOfSeason,
+        ] = await Promise.all([
           getImmediatelyPriorRegistrationSessionDisplayName(window.session.id),
           getPublicRegistrationDiscountSettings(),
           getPublicRegistrationMembershipFees(),
           import('../registration/registrationLeagueProcessing.js').then((mod) => mod.isLeagueProcessingActive()),
+          isFirstSessionOfSeason(window.season.id, window.session.id),
         ]);
         return {
           ...window,
@@ -486,6 +493,7 @@ export async function publicRegistrationShellRoutes(fastify: FastifyInstance) {
           availableDiscounts,
           membershipFees,
           leagueProcessingActive,
+          isFirstSessionOfSeason: firstSessionOfSeason,
         };
       } catch (error) {
         return handleRegistrationError(reply, error);

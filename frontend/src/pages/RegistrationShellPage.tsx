@@ -234,7 +234,9 @@ type RegistrationWindow = {
   availableDiscounts?: {
     student: RegistrationDiscountSlot;
     reciprocal: RegistrationDiscountSlot;
+    winterOnly?: RegistrationDiscountSlot;
   };
+  isFirstSessionOfSeason?: boolean;
   membershipFees?: {
     regularMinor: number;
     socialMinor: number;
@@ -294,6 +296,7 @@ type RegistrationMembershipPaymentPayload = {
   spareOnlyIcePrivilegeFeeMinor?: number;
   noMembershipEligible?: boolean;
   hasLifetimeMembership?: boolean;
+  existingSeasonMembership?: 'regular' | 'social' | 'junior_recreational' | null;
   feePreview: {
     lineItems: RegistrationFeeLineItem[];
     discountLineItems: RegistrationFeeLineItem[];
@@ -1063,6 +1066,7 @@ export default function RegistrationShellPage() {
   const [loading, setLoading] = useState(false);
   /** Suppresses one-shot auto-forward effects right after an explicit Back navigation. */
   const registrationNavigationIntentRef = useRef<'back' | null>(null);
+  const heldRegularAdvanceStartedRef = useRef(false);
   const noMembershipPathActiveRef = useRef(false);
   /** Keeps an in-progress discounts pick from being overwritten by a late membership-payment fetch. */
   const discountsTouchedRef = useRef(false);
@@ -1364,21 +1368,35 @@ export default function RegistrationShellPage() {
     [registeringCurlerDateOfBirth],
   );
 
+  const holdsSocialMembership = membershipPayment?.existingSeasonMembership === 'social';
+  const winterOnlyDiscountApplies = holdsSocialMembership
+    ? false
+    : membershipPayment
+      ? !membershipPayment.isFirstSessionOfSeason
+      : windowState?.isFirstSessionOfSeason === false;
+
   const membershipOptions = useMemo(() => {
     const fees = windowState?.membershipFees;
     const regularMinor =
       fees?.regularMinor == null
         ? undefined
-        : computeDiscountedRegularMembershipFeeMinor({
-            baseRegularMinor: fees.regularMinor,
-            studentDiscountClaimed,
-            reciprocalDiscountClaimed,
-            availableDiscounts: windowState?.availableDiscounts,
-          });
-    const regularDescription =
-      'Choose this if the curler plans to curl, spare, practice, or register for leagues.';
-    const socialDescription =
-      'Choose this if the individual wants to be a member but will not curl this session. All social members will have association dues paid on their behalf.';
+        : holdsSocialMembership
+          ? fees.regularMinor
+          : computeDiscountedRegularMembershipFeeMinor({
+              baseRegularMinor: fees.regularMinor,
+              studentDiscountClaimed,
+              reciprocalDiscountClaimed,
+              winterOnlyDiscountApplies,
+              availableDiscounts: windowState?.availableDiscounts,
+            });
+    const socialMinor = holdsSocialMembership ? 0 : fees?.socialMinor;
+    const regularDescription = holdsSocialMembership
+      ? 'Purchase a regular membership to curl, spare, practice, or register for leagues. The full price applies, with no credit for your social membership and no discounts.'
+      : 'Choose this if the curler plans to curl, spare, practice, or register for leagues.';
+    const socialLabel = holdsSocialMembership ? 'Keep social membership' : 'Social membership';
+    const socialDescription = holdsSocialMembership
+      ? 'Keep the social membership you already have for this season. There is no additional fee.'
+      : 'Choose this if the individual wants to be a member but will not curl this session. All social members will have association dues paid on their behalf.';
     const noMembershipDescription =
       'Register or extend a sabbatical from the previous session without purchasing membership for this session.';
     const juniorDescription = 'This special junior program skips normal league selection. For Junior Advanced Commitment, please select "Regular membership".';
@@ -1398,10 +1416,10 @@ export default function RegistrationShellPage() {
       },
       {
         value: 'social',
-        label: 'Social membership',
-        textValue: membershipOptionTextValue('Social membership', fees?.socialMinor),
+        label: socialLabel,
+        textValue: membershipOptionTextValue(socialLabel, socialMinor),
         description: socialDescription,
-        render: () => renderMembershipChoiceContent('Social membership', socialDescription, fees?.socialMinor),
+        render: () => renderMembershipChoiceContent(socialLabel, socialDescription, socialMinor),
       },
     ];
     if (membershipPayment?.noMembershipEligible) {
@@ -1428,11 +1446,13 @@ export default function RegistrationShellPage() {
     }
     return options;
   }, [
+    holdsSocialMembership,
     juniorRecreationalEligible,
     membershipPayment?.noMembershipEligible,
     specialLinkAllowLeagueRegistration,
     windowState?.membershipFees,
     windowState?.availableDiscounts,
+    winterOnlyDiscountApplies,
     studentDiscountClaimed,
     reciprocalDiscountClaimed,
   ]);
@@ -2093,6 +2113,36 @@ export default function RegistrationShellPage() {
       canceled = true;
     };
   }, [registrationId, member, currentStep, payload?.registration.status, isPriorityEdit]);
+
+  useEffect(() => {
+    if (currentStep !== 'membership') {
+      heldRegularAdvanceStartedRef.current = false;
+      return;
+    }
+    if (!member || registrationId === null || !membershipPayment) return;
+    if (membershipPayment.existingSeasonMembership !== 'regular') return;
+    if (registrationNavigationIntentRef.current === 'back') {
+      registrationNavigationIntentRef.current = null;
+      navigate(isPriorityEdit ? priorityEditReturnTo : '/registration/discounts', { replace: true });
+      return;
+    }
+    if (heldRegularAdvanceStartedRef.current) return;
+    heldRegularAdvanceStartedRef.current = true;
+
+    let canceled = false;
+    (async () => {
+      setError('');
+      try {
+        await advancePastHeldRegularMembership(membershipPayment);
+      } catch (err) {
+        heldRegularAdvanceStartedRef.current = false;
+        if (!canceled) setError(errorMessage(err, 'Unable to apply your existing membership.'));
+      }
+    })();
+    return () => {
+      canceled = true;
+    };
+  }, [currentStep, member, registrationId, membershipPayment, navigate, isPriorityEdit, priorityEditReturnTo]);
 
   useEffect(() => {
     if (currentStep !== 'experience' || !shouldSkipExperienceStep(membershipPayment, experienceChoice)) return;
@@ -3397,6 +3447,32 @@ export default function RegistrationShellPage() {
     }
   }
 
+  async function advancePastHeldRegularMembership(
+    payment: RegistrationMembershipPaymentPayload,
+    options?: { submitPriorityEdit?: boolean },
+  ) {
+    let nextPayment = payment;
+    const option = payment.selection.membershipOption;
+    if (option !== 'regular' && option !== 'regular_spare_only') {
+      const response = await api.patch(`/registration/drafts/${registrationId}/membership`, {
+        membershipOption: 'regular',
+        basicIcePrivileges: false,
+      });
+      nextPayment = response.data as RegistrationMembershipPaymentPayload;
+      setMembershipPayment(nextPayment);
+      setMembershipChoice('regular');
+    }
+    if (isPriorityEdit) {
+      if (options?.submitPriorityEdit) {
+        await finishPriorityEdit();
+      } else {
+        navigate(priorityEditReturnTo, { replace: true });
+      }
+      return;
+    }
+    navigate(`/registration/${stepAfterDiscounts(nextPayment)}`, { replace: true });
+  }
+
   async function saveDiscounts(event: React.FormEvent) {
     event.preventDefault();
     setLoading(true);
@@ -3427,8 +3503,8 @@ export default function RegistrationShellPage() {
             setMembershipPayment(experienceResponse.data as RegistrationMembershipPaymentPayload);
           }
         }
-        if (isPriorityEdit) {
-          await finishPriorityEdit();
+        if (data.existingSeasonMembership === 'regular') {
+          await advancePastHeldRegularMembership(data, { submitPriorityEdit: true });
           return;
         }
         navigate('/registration/membership');
@@ -3879,14 +3955,24 @@ export default function RegistrationShellPage() {
       case 'membership':
         return { label: 'Back', onClick: () => navigateRegistrationBack('/registration/discounts') };
       case 'experience':
-        return { label: 'Back', onClick: () => navigateRegistrationBack('/registration/membership') };
+        return {
+          label: 'Back',
+          onClick: () =>
+            navigateRegistrationBack(
+              membershipPayment?.existingSeasonMembership === 'regular'
+                ? '/registration/discounts'
+                : '/registration/membership',
+            ),
+        };
       case 'basic-ice':
         return {
           label: 'Back',
           onClick: () =>
             navigateRegistrationBack(
               shouldSkipExperienceStep(membershipPayment, experienceChoice)
-                ? '/registration/membership'
+                ? membershipPayment?.existingSeasonMembership === 'regular'
+                  ? '/registration/discounts'
+                  : '/registration/membership'
                 : '/registration/experience',
             ),
         };
@@ -4984,15 +5070,41 @@ export default function RegistrationShellPage() {
       </RegistrationCard>
     );
   } else if (currentStep === 'membership') {
-    if (member && registrationId && !membershipPayment) {
+    if (
+      (member && registrationId && !membershipPayment) ||
+      membershipPayment?.existingSeasonMembership === 'regular'
+    ) {
       content = (
         <RegistrationCard>
           <RegistrationFlowHeader />
-          <PublicStateCard title="Loading membership" description="Checking membership options for this curler." />
+          <PublicStateCard
+            title={membershipPayment?.existingSeasonMembership === 'regular' ? 'Continuing registration' : 'Loading membership'}
+            description={
+              membershipPayment?.existingSeasonMembership === 'regular'
+                ? 'Applying the regular membership you already have for this season.'
+                : 'Checking membership options for this curler.'
+            }
+          />
+          {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
+          {membershipPayment?.existingSeasonMembership === 'regular' && error ? (
+            <Button
+              type="button"
+              className="mt-3"
+              onClick={() => {
+                setError('');
+                void advancePastHeldRegularMembership(membershipPayment).catch((err) => {
+                  setError(errorMessage(err, 'Unable to apply your existing membership.'));
+                });
+              }}
+            >
+              Try again
+            </Button>
+          ) : null}
         </RegistrationCard>
       );
     } else {
     const isLifetimeMember = membershipPayment?.hasLifetimeMembership === true;
+    const socialMembershipHeld = membershipPayment?.existingSeasonMembership === 'social';
     content = (
       <RegistrationCard>
         <RegistrationFlowHeader />
@@ -5000,10 +5112,18 @@ export default function RegistrationShellPage() {
           Choose {seasonName ? `${seasonName} ` : ''}membership
         </h1>
         <p className="mt-3 text-gray-600">
-          {isLifetimeMember
-            ? 'Your lifetime membership applies to this registration.'
-            : (membershipValidityLabel ?? 'Choose the membership for this curler.')}
+          {socialMembershipHeld
+            ? `You already have a social membership${seasonName ? ` for the ${seasonName} season` : ''}. Keep it, or purchase a regular membership.`
+            : isLifetimeMember
+              ? 'Your lifetime membership applies to this registration.'
+              : (membershipValidityLabel ?? 'Choose the membership for this curler.')}
         </p>
+        {socialMembershipHeld ? (
+          <p className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+            Social membership does not include ice privileges. Keeping it has no additional fee. A regular membership
+            is the full price, with no credit for the social membership fee and no discounts.
+          </p>
+        ) : null}
         <form onSubmit={saveMembership} className="mt-6 space-y-6">
           {isLifetimeMember ? (
             <p className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
@@ -5080,7 +5200,11 @@ export default function RegistrationShellPage() {
     );
     }
   } else if (currentStep === 'discounts') {
-    const showWinterOnly = membershipPayment && !membershipPayment.isFirstSessionOfSeason;
+    const showWinterOnly =
+      membershipPayment &&
+      !membershipPayment.isFirstSessionOfSeason &&
+      membershipPayment.existingSeasonMembership !== 'regular' &&
+      membershipPayment.existingSeasonMembership !== 'social';
     content = (
       <RegistrationCard>
         <RegistrationFlowHeader />

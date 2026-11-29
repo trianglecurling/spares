@@ -12,6 +12,7 @@ import {
 import { config } from '../config.js';
 import { logEvent } from './observability.js';
 import { dispositionForWaitlistOfferPayment } from './eventWaitlistOfferPayment.js';
+import { vacateCoordinatorTeamSlotForRegistration } from './eventCoordinatorTeamsService.js';
 
 export class EventWaitlistServiceError extends Error {
   constructor(
@@ -564,6 +565,7 @@ export async function removeFromEventWaitlist(eventId: number, registrationId: n
     .set({ status: 'cancelled' as any, cancelled_at: dbValue(new Date()) as any, waitlist_position: null })
     .where(eq(schema.eventRegistrations.id, registrationId));
 
+  await vacateCoordinatorTeamSlotForRegistration(registrationId);
 }
 
 export async function promoteWaitlistRegistration(input: {
@@ -760,6 +762,7 @@ export async function declineWaitlistOfferByToken(responseToken: string): Promis
     })
     .where(eq(schema.eventRegistrations.id, registration.id));
 
+  await vacateCoordinatorTeamSlotForRegistration(registration.id);
 }
 
 export async function acceptWaitlistOfferByToken(

@@ -9,7 +9,9 @@ import type {
 
 export type {
   AdvancingStep,
+  PointSpielSettings,
   PoolStandingsSettings,
+  ResolvedPoolStandingsSettings,
   TournamentGameResult,
   TournamentGameStanding,
   TournamentPhase,

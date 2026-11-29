@@ -7,6 +7,8 @@ export {
   findPoolEntry,
   isPoolPhaseGame,
   poolEntryCode,
+  drawUsesPointSpiel,
+  pointSpielScoreForResult,
   poolSettings,
   poolsForPhase,
   resolveSourceDetail,

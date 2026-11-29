@@ -273,6 +273,56 @@ describe('registration business logic', () => {
     expect(valid.totalDueMinor).toBe(9000);
   });
 
+  test('an existing regular season membership is not charged again', () => {
+    const fees = calculateRegistrationFees(
+      membershipOnly({
+        existingSeasonMembership: 'regular',
+        isFirstSessionOfSeason: false,
+        discountClaims: { student: { claimed: true, institution: 'UNC' } },
+      }),
+    );
+    expect(fees.lineItems).toHaveLength(0);
+    expect(fees.discountLineItems).toHaveLength(0);
+    expect(fees.totalDueMinor).toBe(0);
+  });
+
+  test('an existing regular membership still charges basic ice', () => {
+    const fees = calculateRegistrationFees(
+      membershipOnly({
+        membershipOption: 'regular_spare_only',
+        existingSeasonMembership: 'regular',
+        selections: [selection({ selectionType: 'spare_only', leagueId: null })],
+      }),
+    );
+    expect(fees.lineItems.map((item) => item.lineType)).toEqual(['spare_only_fee']);
+    expect(fees.totalDueMinor).toBe(2500);
+  });
+
+  test('keeping an existing social membership does not charge it again', () => {
+    const fees = calculateRegistrationFees(
+      membershipOnly({
+        membershipOption: 'social',
+        existingSeasonMembership: 'social',
+        isFirstSessionOfSeason: false,
+      }),
+    );
+    expect(fees.lineItems).toHaveLength(0);
+    expect(fees.totalDueMinor).toBe(0);
+  });
+
+  test('upgrading an existing social membership charges full regular dues with no discounts', () => {
+    const fees = calculateRegistrationFees(
+      membershipOnly({
+        existingSeasonMembership: 'social',
+        isFirstSessionOfSeason: false,
+        discountClaims: { student: { claimed: true, institution: 'UNC' } },
+      }),
+    );
+    expect(fees.lineItems.map((item) => item.lineType)).toEqual(['regular_membership_fee']);
+    expect(fees.discountLineItems).toHaveLength(0);
+    expect(fees.totalDueMinor).toBe(10000);
+  });
+
   test('winter-only discount applies after the first session and not during the first session', () => {
     const winter = calculateRegistrationFees(membershipOnly({ isFirstSessionOfSeason: false }));
     expect(winter.discountLineItems[0]?.lineType).toBe('winter_only_discount');

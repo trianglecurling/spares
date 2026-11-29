@@ -9,6 +9,7 @@ export type RegistrationDiscountClaims = {
   availableDiscounts?: {
     student: RegistrationDiscountSlot;
     reciprocal: RegistrationDiscountSlot;
+    winterOnly?: RegistrationDiscountSlot;
   };
 };
 
@@ -55,10 +56,27 @@ export function computeDiscountedRegularMembershipFeeMinor(input: {
   baseRegularMinor: number;
   studentDiscountClaimed: boolean;
   reciprocalDiscountClaimed: boolean;
+  /** Automatic when this registration starts after the first session of the season. */
+  winterOnlyDiscountApplies?: boolean;
   availableDiscounts?: {
     student: RegistrationDiscountSlot;
     reciprocal: RegistrationDiscountSlot;
+    winterOnly?: RegistrationDiscountSlot;
   };
 }): number {
-  return applyClaimedDiscounts(input.baseRegularMinor, input, true);
+  const discounts = input.availableDiscounts;
+  if (!discounts) return input.baseRegularMinor;
+  const slots: RegistrationDiscountSlot[] = [];
+  if (input.studentDiscountClaimed) slots.push(discounts.student);
+  if (input.reciprocalDiscountClaimed) slots.push(discounts.reciprocal);
+  if (input.winterOnlyDiscountApplies && discounts.winterOnly) slots.push(discounts.winterOnly);
+
+  let fee = input.baseRegularMinor;
+  for (const slot of slots) {
+    if (slot.amountType === 'dollar') fee = applyDiscountSlot(fee, slot, true);
+  }
+  for (const slot of slots) {
+    if (slot.amountType === 'percent') fee = applyDiscountSlot(fee, slot, true);
+  }
+  return fee;
 }

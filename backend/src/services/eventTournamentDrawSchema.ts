@@ -190,12 +190,22 @@ export const tournamentBracketEventSchema = z.object({
   phaseId: z.string().min(1).max(64),
 });
 
+export const pointSpielSettingsSchema = z.object({
+  winPoints: z.number().finite().min(0).max(1000),
+  tiePoints: z.number().finite().min(0).max(1000),
+  endWinPoints: z.number().finite().min(0).max(1000),
+  scorePointPoints: z.number().finite().min(0).max(1000),
+  mercyEnd: z.number().int().min(1).max(24).nullable(),
+});
+
 export const tournamentPoolStandingsSettingsSchema = z.object({
   pointsPossiblePerGame: z.number().finite().positive().max(1000),
   rankBy: z.enum(['points', 'percentage']),
   headToHead: z.boolean(),
   tiebreakLabel: z.string().min(1).max(40),
   tiebreakLowerIsBetter: z.boolean(),
+  usePointSpiel: z.boolean().optional(),
+  pointSpiel: pointSpielSettingsSchema.optional(),
 });
 
 export const tournamentAdvancingStepSchema = z.discriminatedUnion('kind', [

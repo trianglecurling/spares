@@ -8,7 +8,33 @@ import {
   normalizeDonorPhone,
   normalizeSuggestedAmountsMinor,
   parseStoredSuggestedAmounts,
+  resolveDonationCollectionSlug,
 } from './donationCollections.js';
+
+describe('donation collection slugs', () => {
+  test('keeps a slug the user set', () => {
+    expect(
+      resolveDonationCollectionSlug(
+        '2027-brewers-charity-bonspiel-collection',
+        "2027 Brewer's Charity Bonspiel Brewer Spiel Collection",
+        'brewers-charity-bonspiel'
+      )
+    ).toEqual({ ok: true, slug: '2027-brewers-charity-bonspiel-collection' });
+  });
+
+  test('keeps the stored slug when an edit omits one', () => {
+    expect(
+      resolveDonationCollectionSlug(null, "Brewer's Charity Bonspiel", '2027-brewers-charity-bonspiel-collection')
+    ).toEqual({ ok: true, slug: '2027-brewers-charity-bonspiel-collection' });
+  });
+
+  test('builds a slug from the name only when creating without one', () => {
+    expect(resolveDonationCollectionSlug('  ', "Brewer's Charity Bonspiel")).toEqual({
+      ok: true,
+      slug: 'brewers-charity-bonspiel',
+    });
+  });
+});
 
 describe('donation collection checkout names', () => {
   test('uses the QuickBooks item name when one is set', () => {

@@ -73,6 +73,7 @@ export default function AdminDonationCollectionEditor() {
   const baseId = useId();
   const descriptionLabelId = useId();
   const descriptionEditorRef = useRef<MarkdownDescriptionEditorRef>(null);
+  const slugInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(!isNew);
   const [notFound, setNotFound] = useState(false);
@@ -200,10 +201,12 @@ export default function AdminDonationCollectionEditor() {
       suggestedAmountsMinor.push(amountMinor);
     }
     const markdown = descriptionEditorRef.current?.getMarkdown?.() ?? description;
+    const slugFromField = (slugInputRef.current?.value ?? slug).trim();
+    const slugToSave = slugFromField || (!isNew ? collection?.slug.trim() : '') || null;
     setSaving(true);
     const payload = {
       name: name.trim(),
-      slug: slug.trim() || null,
+      slug: slugToSave,
       causeName: causeName.trim(),
       description: markdown.trim() || null,
       startDate,
@@ -297,15 +300,22 @@ export default function AdminDonationCollectionEditor() {
           <FormField
             label="Slug"
             htmlFor={`${baseId}-slug`}
-            helperText="Leave this blank to create a slug from the name. The public page is /donations/your-slug."
+            helperText={
+              isNew
+                ? 'Leave this blank to create a slug from the name. The public page is /donations/your-slug.'
+                : 'The public page is /donations/your-slug. Saving other changes keeps this slug.'
+            }
           >
             <input
+              ref={slugInputRef}
               id={`${baseId}-slug`}
               className="app-input"
               value={slug}
               onChange={(event) => setSlug(event.target.value)}
               maxLength={120}
-              placeholder="auto-generated-from-name"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={isNew ? 'auto-generated-from-name' : undefined}
             />
           </FormField>
           <div className="grid gap-4 sm:grid-cols-2">

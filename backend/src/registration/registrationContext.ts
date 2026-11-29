@@ -192,6 +192,11 @@ export type RegistrationContext = {
   };
   submittedByMemberId?: number | null;
   membershipOption: RegistrationMembershipOption;
+  /**
+   * Active or pending season membership granted by a different registration.
+   * Regular means this registration must not charge regular dues again.
+   */
+  existingSeasonMembership?: 'regular' | 'social' | 'junior_recreational' | null;
   isSocialToRegularUpgrade?: boolean;
   experience: {
     type: CurlingExperienceTypeSqlite;

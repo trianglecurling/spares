@@ -10,6 +10,7 @@ import { ensureRosterPlacementsForUnpaidRegistrations } from '../registration/re
 import { waitlistEntryIncludesMember } from '../registration/waitlistMemberMembership.js';
 import { normalizeHalfYearExperienceValue } from '../registration/curlingExperienceYears.js';
 import { getCurrentDateStringAsync } from '../utils/time.js';
+import { preferredHeldSeasonMembership } from '../utils/seasonMembershipRank.js';
 import type { Member } from '../types.js';
 import {
   canBypassLeagueProcessingHold,
@@ -445,16 +446,18 @@ async function loadLatestPurchasedSeasonMembership(memberId: number) {
         inArray(schema.seasonMemberships.status, [...PURCHASED_SEASON_MEMBERSHIP_STATUSES]),
       ),
     )
-    .orderBy(desc(schema.seasonMemberships.ends_at))
-    .limit(1);
+    .orderBy(desc(schema.seasonMemberships.ends_at));
 
-  const row = rows[0];
-  if (!row) return null;
-  const endsAt = normalizeDateString(row.endsAt);
-  if (!endsAt) return null;
+  const normalized = rows.flatMap((row) => {
+    const endsAt = normalizeDateString(row.endsAt);
+    if (!endsAt) return [];
+    return [{ membershipType: row.membershipType, endsAt }];
+  });
+  const preferred = preferredHeldSeasonMembership(normalized);
+  if (!preferred) return null;
   return {
-    membershipType: row.membershipType,
-    endsAt,
+    membershipType: preferred.membershipType,
+    endsAt: preferred.endsAt,
   };
 }
 

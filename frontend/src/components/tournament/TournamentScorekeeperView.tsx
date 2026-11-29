@@ -66,9 +66,11 @@ import PageTabs from '../PageTabs';
 import PoolStandingsTables from './PoolStandingsTables';
 import {
   computePhaseStandings,
+  drawUsesPointSpiel,
   hasPoolPhase,
   isPoolPhaseGame,
   phasesInOrder,
+  pointSpielScoreForResult,
   poolSettings,
 } from '../../utils/tournamentDrawPhases';
 import {
@@ -330,7 +332,7 @@ export default function TournamentScorekeeperView({
       setSettingsSaving(true);
       try {
         let nextDraw = draw;
-        if (nextType !== resultType) {
+        if (!drawUsesPointSpiel(draw) && nextType !== resultType) {
           nextDraw = applyDrawResultTypeChange(nextDraw, nextType);
         }
         nextDraw = applyRockColorModeChange(nextDraw, nextMode, clubSheets);
@@ -795,6 +797,11 @@ function ScorekeeperGameCard({
   );
 }
 
+function formatEventPoints(n: number): string {
+  const rounded = Math.round(n * 100) / 100;
+  return String(rounded);
+}
+
 function parseOptionalNumber(raw: string): number | null | undefined {
   const t = raw.trim();
   if (t === '') return null;
@@ -857,7 +864,9 @@ function PoolStandingEntry({
   const baseId = useId();
   const settings = poolSettings(draw.phases.find((p) => p.id === game.phaseId));
   const possible = pointsPossibleForGame(draw, game);
-  const showPoints = possible !== 1;
+  const pointSpiel = settings.usePointSpiel;
+  const eventPoints = pointSpiel ? pointSpielScoreForResult(settings.pointSpiel, game.result) : null;
+  const showPoints = pointSpiel || possible !== 1;
   const standing: TournamentGameStanding = game.standing ?? { points: [null, null], tiebreak: [null, null] };
   const update = (field: 'points' | 'tiebreak', logical: 0 | 1, value: number | null) => {
     const nextPair: [number | null, number | null] = [...standing[field]];
@@ -878,17 +887,27 @@ function PoolStandingEntry({
           <div key={logical} className={showPoints ? 'grid min-w-0 grid-cols-2 gap-2' : 'min-w-0'}>
             {showPoints ? (
               <FormField
-                label={inlineLabel(teamLabel, 'Points')}
+                label={inlineLabel(teamLabel, pointSpiel ? 'Event points' : 'Points')}
                 labelClassName="min-w-0 max-w-full flex-nowrap"
                 htmlFor={`${baseId}-p${logical}`}
+                helperText={pointSpiel ? 'Calculated from the end scores.' : undefined}
               >
-                <StandingNumberInput
-                  id={`${baseId}-p${logical}`}
-                  value={standing.points[logical]}
-                  min={0}
-                  max={possible}
-                  onCommit={(v) => update('points', logical, v)}
-                />
+                {pointSpiel ? (
+                  <input
+                    id={`${baseId}-p${logical}`}
+                    readOnly
+                    className="app-input w-full tabular-nums"
+                    value={eventPoints ? formatEventPoints(eventPoints.eventPoints[logical]) : ''}
+                  />
+                ) : (
+                  <StandingNumberInput
+                    id={`${baseId}-p${logical}`}
+                    value={standing.points[logical]}
+                    min={0}
+                    max={possible}
+                    onCommit={(v) => update('points', logical, v)}
+                  />
+                )}
               </FormField>
             ) : null}
             <FormField

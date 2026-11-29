@@ -8,6 +8,11 @@ import {
   normalizeTournamentFormat,
   parseCalendarTypeIds,
 } from './eventCalendarTypes.js';
+import {
+  listCoordinatorTeamIds,
+  listCoordinatorTeamsForEvent,
+  normalizeEventTeamManagement,
+} from './eventCoordinatorTeamsService.js';
 
 export type TournamentFormat = 'fours' | 'doubles';
 
@@ -21,6 +26,7 @@ type EventTournamentContext = {
   id: number;
   calendar_type_ids: string | null;
   tournament_format: string | null;
+  team_management: string | null;
 };
 
 async function getEventTournamentContext(eventId: number): Promise<EventTournamentContext | null> {
@@ -30,6 +36,7 @@ async function getEventTournamentContext(eventId: number): Promise<EventTourname
       id: schema.events.id,
       calendar_type_ids: schema.events.calendar_type_ids,
       tournament_format: schema.events.tournament_format,
+      team_management: schema.events.team_management,
     })
     .from(schema.events)
     .where(eq(schema.events.id, eventId))
@@ -151,7 +158,40 @@ export type TournamentTeamRow = {
   }>;
 };
 
+function tournamentRowsFromCoordinatorTeams(
+  eventId: number,
+  format: TournamentFormat,
+  teams: Awaited<ReturnType<typeof listCoordinatorTeamsForEvent>>,
+): TournamentTeamRow[] {
+  const defs = defaultViceSkip(format);
+  const slots = rosterSlotsForFormat(format);
+  return teams.map((team) => ({
+    id: team.id,
+    eventId,
+    sortOrder: team.sortOrder,
+    teamName: team.teamName,
+    homeClub: null,
+    viceSlotCode: defs.vice,
+    skipSlotCode: defs.skip,
+    roster: slots.map((slotCode) => {
+      const slot = team.slots.find((entry) => entry.slotCode === slotCode);
+      return {
+        slotCode,
+        playerName: slot?.playerName ?? null,
+        email: slot?.email ?? null,
+        notes: null,
+        homeClub: null,
+      };
+    }),
+  }));
+}
+
 export async function countConfirmedTournamentTeams(eventId: number): Promise<number> {
+  const event = await getEventTournamentContext(eventId);
+  if (event && normalizeEventTeamManagement(event.team_management) === 'coordinator') {
+    const ids = await listCoordinatorTeamIds(eventId);
+    return ids.length;
+  }
   const { db, schema } = getDrizzleDb();
   const rows = await db
     .select({ id: schema.eventRegistrations.id })
@@ -183,6 +223,11 @@ export async function listTournamentTeamsForEvent(eventId: number): Promise<Tour
   const format = normalizeTournamentFormat(event.tournament_format);
   if (!format) {
     throw new EventServiceError('Bonspiel event is missing fours/doubles format', 400);
+  }
+
+  if (normalizeEventTeamManagement(event.team_management) === 'coordinator') {
+    const teams = await listCoordinatorTeamsForEvent(eventId);
+    return tournamentRowsFromCoordinatorTeams(eventId, format, teams);
   }
 
   const registrations = await db
@@ -267,6 +312,10 @@ export async function getTournamentTeamById(eventId: number, teamId: number): Pr
 
 /** Confirmed registration ids referenced by draw slots for an event. */
 export async function listConfirmedRegistrationIdsForEvent(eventId: number): Promise<Set<number>> {
+  const event = await getEventTournamentContext(eventId);
+  if (event && normalizeEventTeamManagement(event.team_management) === 'coordinator') {
+    return new Set(await listCoordinatorTeamIds(eventId));
+  }
   const { db, schema } = getDrizzleDb();
   const rows = await db
     .select({ id: schema.eventRegistrations.id })

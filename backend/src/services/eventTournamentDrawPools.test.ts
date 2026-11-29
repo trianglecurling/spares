@@ -131,4 +131,21 @@ describe('pool phase validation', () => {
     expect(draw.games.g!.phaseId).toBe(draw.phases[0]!.id);
     expect(() => validateTournamentDrawSemantics(draw)).not.toThrow();
   });
+
+  test('point spiel standings settings are optional and accepted', () => {
+    const draw = poolThenBracket();
+    expect(tournamentDrawStateSchema.parse(draw).phases[0]!.standings?.usePointSpiel).toBeUndefined();
+    draw.phases[0]!.standings = {
+      ...draw.phases[0]!.standings!,
+      usePointSpiel: true,
+      pointSpiel: { winPoints: 5, tiePoints: 2, endWinPoints: 1, scorePointPoints: 0.25, mercyEnd: 6 },
+    };
+    const parsed = tournamentDrawStateSchema.parse(draw);
+    expect(parsed.phases[0]!.standings?.pointSpiel?.mercyEnd).toBe(6);
+    draw.phases[0]!.standings = {
+      ...draw.phases[0]!.standings!,
+      pointSpiel: { winPoints: 5, tiePoints: 2, endWinPoints: 1, scorePointPoints: 0.25, mercyEnd: 0 },
+    };
+    expect(tournamentDrawStateSchema.safeParse(draw).success).toBe(false);
+  });
 });

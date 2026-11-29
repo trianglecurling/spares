@@ -342,26 +342,48 @@ function dropUnconfirmedRegularMembershipFloor(preview: RegistrationFeePreview):
   };
 }
 
+function isSocialToRegularUpgrade(context: RegistrationContext): boolean {
+  if (context.isSocialToRegularUpgrade === true) return true;
+  return (
+    context.existingSeasonMembership === 'social' &&
+    (context.membershipOption === 'regular' || context.membershipOption === 'regular_spare_only')
+  );
+}
+
+function alreadyHoldsSelectedMembership(context: RegistrationContext): boolean {
+  const held = context.existingSeasonMembership;
+  if (!held) return false;
+  if (held === 'regular') {
+    return context.membershipOption === 'regular' || context.membershipOption === 'regular_spare_only';
+  }
+  return held === context.membershipOption;
+}
+
 function computePreview(
   context: RegistrationContext,
   chargedLeagueIds: number[],
   temporaryFillLeagueIds: number[] = [],
 ): RegistrationFeePreview {
   const lineItems: RegistrationFeeLineItem[] = [];
+  const socialToRegularUpgrade = isSocialToRegularUpgrade(context);
   const skipOrdinaryDiscounts =
     context.membershipOption === 'junior_recreational' || context.membershipOption === 'social';
   const blockingErrors = skipOrdinaryDiscounts ? [] : validateDiscountClaims(context).blockingErrors;
+  const membershipAlreadyHeld = alreadyHoldsSelectedMembership(context);
 
-  if (context.membershipOption === 'regular' || context.membershipOption === 'regular_spare_only') {
+  if (
+    (context.membershipOption === 'regular' || context.membershipOption === 'regular_spare_only') &&
+    !membershipAlreadyHeld
+  ) {
     addCharge(lineItems, {
       lineType: 'regular_membership_fee',
       description: 'Regular membership',
       amountMinor: context.priceConfig.regularMembershipFeeMinor,
-      discountEligible: context.isSocialToRegularUpgrade !== true,
+      discountEligible: !socialToRegularUpgrade,
       discountScope: 'regular_membership',
     });
   }
-  if (context.membershipOption === 'social') {
+  if (context.membershipOption === 'social' && !membershipAlreadyHeld) {
     addCharge(lineItems, {
       lineType: 'social_membership_fee',
       description: 'Social membership',
@@ -374,11 +396,11 @@ function computePreview(
       lineType: 'spare_only_fee',
       description: 'Basic ice privileges',
       amountMinor: context.priceConfig.spareOnlyIcePrivilegeFeeMinor,
-      discountEligible: context.isSocialToRegularUpgrade !== true,
+      discountEligible: !socialToRegularUpgrade,
       discountScope: 'eligible_invoice_items',
     });
   }
-  if (context.membershipOption === 'junior_recreational') {
+  if (context.membershipOption === 'junior_recreational' && !membershipAlreadyHeld) {
     addCharge(lineItems, {
       lineType: 'junior_recreational_fee',
       description: 'Junior Recreational program',
@@ -391,7 +413,7 @@ function computePreview(
   addReplacementNameTagCharge(context, lineItems);
 
   const ordinaryDiscounts =
-    context.isSocialToRegularUpgrade || skipOrdinaryDiscounts ? [] : addOrdinaryDiscounts(context, lineItems);
+    socialToRegularUpgrade || skipOrdinaryDiscounts ? [] : addOrdinaryDiscounts(context, lineItems);
   const sabbaticalFillDiscounts = addSabbaticalFillDiscounts(
     context,
     chargedLeagueIds,

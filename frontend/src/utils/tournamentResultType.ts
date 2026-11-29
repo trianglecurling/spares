@@ -5,6 +5,7 @@ import type {
   TournamentResultType,
 } from './tournamentDrawModel';
 import { sumEnds } from './tournamentDrawResult';
+import { drawUsesPointSpiel } from './tournamentDrawPhases';
 
 export const TOURNAMENT_RESULT_TYPE_OPTIONS: Array<{
   value: TournamentResultType;
@@ -33,6 +34,7 @@ export function resultTypeLabel(type: TournamentResultType): string {
 }
 
 export function resolveDrawResultType(draw: TournamentDrawState): TournamentResultType {
+  if (drawUsesPointSpiel(draw)) return 'ends';
   return draw.resultType === 'score' || draw.resultType === 'ends' || draw.resultType === 'pick'
     ? draw.resultType
     : 'pick';
@@ -97,10 +99,14 @@ export function applyDrawResultTypeChange(
     const converted = convertGameResultForResultType(game, nextType);
     if (converted) {
       games[id] = { ...game, result: converted };
-    } else {
+    } else if (game.result) {
       const { result: _r, ...rest } = game;
       void _r;
-      games[id] = rest;
+      games[id] = rest.standing
+        ? { ...rest, standing: { ...rest.standing, points: [null, null] } }
+        : rest;
+    } else {
+      games[id] = game;
     }
   }
   return { ...draw, resultType: nextType, games };

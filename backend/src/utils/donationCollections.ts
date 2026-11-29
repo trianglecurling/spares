@@ -1,3 +1,5 @@
+import { slugify } from './slugify.js';
+
 export const DONATION_COLLECTION_SOURCE = 'donation_collection';
 export const MIN_DONATION_AMOUNT_MINOR = 100;
 export const MAX_DONATION_AMOUNT_MINOR = 5_000_000;
@@ -5,6 +7,28 @@ export const MAX_SUGGESTED_DONATION_AMOUNTS = 12;
 export const DEFAULT_SUGGESTED_AMOUNTS_MINOR = [2500, 5000, 10000, 25000, 50000];
 
 export type DonationCollectionWindowStatus = 'upcoming' | 'open' | 'ended';
+
+/**
+ * A typed slug is kept (after the shared slug rules). A blank slug on an existing
+ * collection keeps the stored slug. A blank slug on create is built from the name.
+ */
+export function resolveDonationCollectionSlug(
+  requestedSlug: string | null | undefined,
+  name: string,
+  existingSlug?: string | null
+): { ok: true; slug: string } | { ok: false; error: string } {
+  const requested = requestedSlug?.trim() ?? '';
+  if (requested) {
+    const slug = slugify(requested);
+    if (!slug) return { ok: false, error: 'Enter a slug.' };
+    return { ok: true, slug };
+  }
+  const existing = existingSlug?.trim() ?? '';
+  if (existing) return { ok: true, slug: existing };
+  const generated = slugify(name);
+  if (!generated) return { ok: false, error: 'Enter a slug.' };
+  return { ok: true, slug: generated };
+}
 
 export function donationCollectionFeeNote(causeName: string): string {
   return `Your full donation amount will be collected for ${causeName.trim()}, less any credit card processing fees (about 3%).`;

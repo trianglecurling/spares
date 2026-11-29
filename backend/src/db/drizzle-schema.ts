@@ -2282,6 +2282,12 @@ export const eventsSqlite = sqliteTable('events', {
   calendar_type_ids: text('calendar_type_ids').default('[]').notNull(),
   /** Fours/doubles when bonspiel is among calendar_type_ids; otherwise null. */
   tournament_format: text('tournament_format'),
+  /**
+   * Bonspiel lineup source. `registrant` builds teams from registration data.
+   * `coordinator` stores teams separately and assigns confirmed registrants.
+   * Null when the event is not a bonspiel.
+   */
+  team_management: text('team_management'),
   /** When 1, bonspiel team list is shown on the public event page (when type is bonspiel). */
   tournament_teams_published: integer('tournament_teams_published').default(0).notNull(),
   /** When 1, bonspiel draw is shown on the public event page (when type is bonspiel). */
@@ -2445,6 +2451,31 @@ export const eventSpecialLinksSqlite = sqliteTable('event_special_links', {
 }, (table) => ({
   eventIdx: index('idx_event_special_links_event_id').on(table.event_id),
   tokenIdx: uniqueIndex('event_special_links_token_unique').on(table.token),
+}));
+
+/** Staff-built bonspiel team. Used when events.team_management is `coordinator`. */
+export const eventCoordinatorTeamsSqlite = sqliteTable('event_coordinator_teams', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  event_id: integer('event_id').notNull().references(() => eventsSqlite.id, { onDelete: 'cascade' }),
+  team_name: text('team_name').notNull(),
+  sort_order: integer('sort_order').default(0).notNull(),
+  created_at: text('created_at').default(sql`datetime('now')`).notNull(),
+  updated_at: text('updated_at').default(sql`datetime('now')`).notNull(),
+}, (table) => ({
+  eventIdx: index('idx_event_coordinator_teams_event_id').on(table.event_id),
+}));
+
+/** One lineup position on a coordinator-built team. Null registration_id is a vacant spot. */
+export const eventCoordinatorTeamSlotsSqlite = sqliteTable('event_coordinator_team_slots', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  team_id: integer('team_id').notNull().references(() => eventCoordinatorTeamsSqlite.id, { onDelete: 'cascade' }),
+  slot_code: text('slot_code').notNull(),
+  registration_id: integer('registration_id').references(() => eventRegistrationsSqlite.id, { onDelete: 'set null' }),
+}, (table) => ({
+  teamIdx: index('idx_event_coordinator_team_slots_team_id').on(table.team_id),
+  registrationIdx: index('idx_event_coordinator_team_slots_registration_id').on(table.registration_id),
+  teamSlotUnique: uniqueIndex('event_coordinator_team_slots_team_slot_unique').on(table.team_id, table.slot_code),
+  registrationUnique: uniqueIndex('event_coordinator_team_slots_registration_unique').on(table.registration_id),
 }));
 
 export type VolunteerSignupStatus = 'confirmed' | 'cancelled';
@@ -4839,6 +4870,12 @@ export const eventsPg = pgTable('events', {
   contact_email_label: textPg('contact_email_label'),
   calendar_type_ids: textPg('calendar_type_ids').default('[]').notNull(),
   tournament_format: textPg('tournament_format'),
+  /**
+   * Bonspiel lineup source. `registrant` builds teams from registration data.
+   * `coordinator` stores teams separately and assigns confirmed registrants.
+   * Null when the event is not a bonspiel.
+   */
+  team_management: textPg('team_management'),
   tournament_teams_published: integerPg('tournament_teams_published').default(0).notNull(),
   tournament_draw_published: integerPg('tournament_draw_published').default(0).notNull(),
   tournament_draw_json: textPg('tournament_draw_json'),
@@ -4999,6 +5036,31 @@ export const eventSpecialLinksPg = pgTable('event_special_links', {
 }, (table) => ({
   eventIdx: indexPg('idx_event_special_links_event_id').on(table.event_id),
   tokenIdx: uniqueIndexPg('event_special_links_token_unique_pg').on(table.token),
+}));
+
+/** Staff-built bonspiel team. Used when events.team_management is `coordinator`. */
+export const eventCoordinatorTeamsPg = pgTable('event_coordinator_teams', {
+  id: integerPg('id').primaryKey().generatedAlwaysAsIdentity(),
+  event_id: integerPg('event_id').notNull().references(() => eventsPg.id, { onDelete: 'cascade' }),
+  team_name: textPg('team_name').notNull(),
+  sort_order: integerPg('sort_order').default(0).notNull(),
+  created_at: timestamp('created_at', { withTimezone: false }).defaultNow().notNull(),
+  updated_at: timestamp('updated_at', { withTimezone: false }).defaultNow().notNull(),
+}, (table) => ({
+  eventIdx: indexPg('idx_event_coordinator_teams_event_id').on(table.event_id),
+}));
+
+/** One lineup position on a coordinator-built team. Null registration_id is a vacant spot. */
+export const eventCoordinatorTeamSlotsPg = pgTable('event_coordinator_team_slots', {
+  id: integerPg('id').primaryKey().generatedAlwaysAsIdentity(),
+  team_id: integerPg('team_id').notNull().references(() => eventCoordinatorTeamsPg.id, { onDelete: 'cascade' }),
+  slot_code: textPg('slot_code').notNull(),
+  registration_id: integerPg('registration_id').references(() => eventRegistrationsPg.id, { onDelete: 'set null' }),
+}, (table) => ({
+  teamIdx: indexPg('idx_event_coordinator_team_slots_team_id').on(table.team_id),
+  registrationIdx: indexPg('idx_event_coordinator_team_slots_registration_id').on(table.registration_id),
+  teamSlotUnique: uniqueIndexPg('event_coordinator_team_slots_team_slot_unique_pg').on(table.team_id, table.slot_code),
+  registrationUnique: uniqueIndexPg('event_coordinator_team_slots_registration_unique_pg').on(table.registration_id),
 }));
 
 export const volunteerProgramsPg = pgTable('volunteer_programs', {
@@ -5506,6 +5568,8 @@ export const sqliteSchema = {
   eventRegistrationMembers: eventRegistrationMembersSqlite,
   eventRegistrationFieldValues: eventRegistrationFieldValuesSqlite,
   eventSpecialLinks: eventSpecialLinksSqlite,
+  eventCoordinatorTeams: eventCoordinatorTeamsSqlite,
+  eventCoordinatorTeamSlots: eventCoordinatorTeamSlotsSqlite,
   volunteerPrograms: volunteerProgramsSqlite,
   volunteerProgramManagers: volunteerProgramManagersSqlite,
   donationCollections: donationCollectionsSqlite,
@@ -5645,6 +5709,8 @@ export const pgSchema = {
   eventRegistrationMembers: eventRegistrationMembersPg,
   eventRegistrationFieldValues: eventRegistrationFieldValuesPg,
   eventSpecialLinks: eventSpecialLinksPg,
+  eventCoordinatorTeams: eventCoordinatorTeamsPg,
+  eventCoordinatorTeamSlots: eventCoordinatorTeamSlotsPg,
   volunteerPrograms: volunteerProgramsPg,
   volunteerProgramManagers: volunteerProgramManagersPg,
   donationCollections: donationCollectionsPg,

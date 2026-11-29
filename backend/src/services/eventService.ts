@@ -9,6 +9,13 @@ import {
   validateRegistrationFieldValues,
 } from './eventRegistrationFieldDefinitions.js';
 import { listConfirmedRegistrationIdsForEvent } from './eventTournamentTeamsService.js';
+import {
+  countCoordinatorTeams,
+  drawHasRegistrationSeeds,
+  resolveEventTeamManagement,
+  vacateCoordinatorTeamSlotForRegistration,
+  type EventTeamManagement,
+} from './eventCoordinatorTeamsService.js';
 import { sanitizeTournamentDrawJsonForDuplicate } from './eventTournamentDrawService.js';
 import {
   calendarColorTypeId,
@@ -115,6 +122,8 @@ export interface CreateEventInput {
   calendarTypeIds?: string[];
   /** Required when calendarTypeIds includes bonspiel. */
   tournamentFormat?: TournamentFormat | null;
+  /** Bonspiel only. Defaults to registrant-managed teams. */
+  teamManagement?: EventTeamManagement | null;
   tournamentTeamsPublished?: boolean;
   tournamentDrawPublished?: boolean;
   /** Email address for event inquiries and operational contact. */
@@ -173,6 +182,7 @@ export interface UpdateEventInput {
   termsArticleId?: number | null;
   calendarTypeIds?: string[];
   tournamentFormat?: TournamentFormat | null;
+  teamManagement?: EventTeamManagement | null;
   tournamentTeamsPublished?: boolean;
   tournamentDrawPublished?: boolean;
   pointOfContact?: string;
@@ -317,6 +327,7 @@ export async function createEvent(input: CreateEventInput): Promise<{ id: number
     normalizeTournamentFormat(input.tournamentFormat),
   );
   assertBonspielFormat(calendarTypeIds, tournamentFormat);
+  const teamManagement = resolveEventTeamManagement(calendarTypeIds, input.teamManagement);
 
   const [event] = await db
     .insert(schema.events)
@@ -344,6 +355,7 @@ export async function createEvent(input: CreateEventInput): Promise<{ id: number
       contact_email_label: normalizeOptionalLabel(input.contactEmailLabel),
       calendar_type_ids: serializeCalendarTypeIds(calendarTypeIds),
       tournament_format: tournamentFormat,
+      team_management: teamManagement,
       tournament_teams_published: input.tournamentTeamsPublished ? 1 : 0,
       tournament_draw_published: input.tournamentDrawPublished ? 1 : 0,
       terms_article_id: input.termsArticleId ?? null,
@@ -479,46 +491,79 @@ export async function updateEvent(
     updateValues.transfer_group_id = input.transferGroupId;
   }
   if (input.termsArticleId !== undefined) updateValues.terms_article_id = input.termsArticleId;
-  if (input.calendarTypeIds !== undefined || input.tournamentFormat !== undefined) {
+  if (
+    input.calendarTypeIds !== undefined ||
+    input.tournamentFormat !== undefined ||
+    input.teamManagement !== undefined
+  ) {
     const [row] = await db
       .select({
         calendar_type_ids: schema.events.calendar_type_ids,
         tournament_format: schema.events.tournament_format,
+        team_management: schema.events.team_management,
         tournament_draw_json: schema.events.tournament_draw_json,
       })
       .from(schema.events)
       .where(eq(schema.events.id, eventId))
       .limit(1);
+    const prevTypeIds = parseCalendarTypeIds(row?.calendar_type_ids);
     const prevFormat = normalizeTournamentFormat(row?.tournament_format);
+    const prevManagement = resolveEventTeamManagement(prevTypeIds, row?.team_management);
     const nextTypeIds =
       input.calendarTypeIds !== undefined
         ? normalizeCalendarTypeIds(input.calendarTypeIds)
-        : parseCalendarTypeIds(row?.calendar_type_ids);
+        : prevTypeIds;
     const nextFormat = resolveTournamentFormatForTypes(
       nextTypeIds,
       input.tournamentFormat !== undefined
         ? normalizeTournamentFormat(input.tournamentFormat)
         : prevFormat,
     );
+    const nextManagement = resolveEventTeamManagement(
+      nextTypeIds,
+      input.teamManagement !== undefined ? input.teamManagement : prevManagement,
+    );
     assertBonspielFormat(nextTypeIds, nextFormat);
-    if (prevFormat != null && nextFormat != null && prevFormat !== nextFormat) {
-      const confirmedIds = await listConfirmedRegistrationIdsForEvent(eventId);
-      if (confirmedIds.size > 0) {
-        throw new EventServiceError(
-          'Cancel or remove confirmed registrations before changing between Bonspiel - Fours and Bonspiel - Doubles',
-          409,
-        );
+    const drawJson = row?.tournament_draw_json;
+    const formatChanged = prevFormat != null && nextFormat != null && prevFormat !== nextFormat;
+    const managementChanged =
+      prevManagement != null && nextManagement != null && prevManagement !== nextManagement;
+    if (formatChanged) {
+      const coordinatorInvolved = prevManagement === 'coordinator' || nextManagement === 'coordinator';
+      if (coordinatorInvolved) {
+        if ((await countCoordinatorTeams(eventId)) > 0) {
+          throw new EventServiceError(
+            'Remove teams before changing between fours and doubles',
+            409,
+          );
+        }
+      } else {
+        const confirmedIds = await listConfirmedRegistrationIdsForEvent(eventId);
+        if (confirmedIds.size > 0) {
+          throw new EventServiceError(
+            'Cancel or remove confirmed registrations before changing between Bonspiel - Fours and Bonspiel - Doubles',
+            409,
+          );
+        }
       }
-      const drawJson = row?.tournament_draw_json;
-      if (drawJson && drawJson.trim() && drawJson.includes('"sourceType":"registration"')) {
+      if (drawHasRegistrationSeeds(drawJson)) {
         throw new EventServiceError(
-          'Clear registration seeds from the tournament draw before changing between Bonspiel - Fours and Bonspiel - Doubles',
+          coordinatorInvolved
+            ? 'Clear teams from the tournament draw before changing between fours and doubles'
+            : 'Clear registration seeds from the tournament draw before changing between Bonspiel - Fours and Bonspiel - Doubles',
           409,
         );
       }
     }
+    if (managementChanged && drawHasRegistrationSeeds(drawJson)) {
+      throw new EventServiceError(
+        'Clear teams from the tournament draw before changing team management',
+        409,
+      );
+    }
     updateValues.calendar_type_ids = serializeCalendarTypeIds(nextTypeIds);
     updateValues.tournament_format = nextFormat;
+    updateValues.team_management = nextManagement;
   }
   if (input.tournamentTeamsPublished !== undefined) {
     updateValues.tournament_teams_published = input.tournamentTeamsPublished ? 1 : 0;
@@ -1370,6 +1415,8 @@ export async function cancelRegistration(registrationId: number): Promise<{ refu
     .set({ status: 'cancelled' as any, cancelled_at: new Date() as any })
     .where(eq(schema.eventRegistrations.id, registrationId));
 
+  await vacateCoordinatorTeamSlotForRegistration(registrationId);
+
   const { resolvePendingOfferForRegistration } = await import('./eventWaitlistService.js');
   if (reg.status === 'waitlisted') {
     await resolvePendingOfferForRegistration(registrationId, 'manager').catch(() => {});
@@ -1640,6 +1687,10 @@ export async function duplicateEvent(
     slug: newSlug,
     calendarTypeIds: parseCalendarTypeIds(event.calendar_type_ids),
     tournamentFormat: normalizeTournamentFormat(event.tournament_format),
+    teamManagement: resolveEventTeamManagement(
+      parseCalendarTypeIds(event.calendar_type_ids),
+      (event as { team_management?: string | null }).team_management,
+    ),
     articleId,
     imageFileId: event.image_file_id,
     visibility: event.visibility,

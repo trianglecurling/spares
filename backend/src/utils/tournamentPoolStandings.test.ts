@@ -2,11 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import {
   computeAdvancingSeeds,
   computePhaseStandings,
+  DEFAULT_POINT_SPIEL_SETTINGS,
   migrateDrawPhasesJson,
+  pointSpielScoreForEnds,
   resolveSourceDetail,
   type DrawGameShape,
   type PoolDrawShape,
   type PoolStandingsSettings,
+  type TournamentGameResult,
   type TournamentPool,
 } from './tournamentPoolStandings.js';
 
@@ -16,6 +19,7 @@ type GameSpec = {
   points?: [number | null, number | null];
   tiebreak?: [number | null, number | null];
   block?: string;
+  ends?: { side0: number[]; side1: number[]; complete?: boolean };
 };
 
 /** Pools keyed by code; each team is its registration id. Games reference teams by id. */
@@ -51,6 +55,15 @@ function buildDraw(
         { sourceType: 'pool_entry', entryId: `e${g.b}` },
       ],
       standing: { points: g.points ?? [null, null], tiebreak: g.tiebreak ?? [null, null] },
+      ...(g.ends
+        ? {
+            result: {
+              entryKind: 'ends',
+              ends: { side0: g.ends.side0, side1: g.ends.side1 },
+              ...(g.ends.complete === false ? { complete: false } : {}),
+            } satisfies TournamentGameResult,
+          }
+        : {}),
       ...(g.block ? { schedule: { drawBlockId: g.block } } : {}),
     };
   });
@@ -309,6 +322,93 @@ describe('advancing teams', () => {
       { advancing: [{ id: 's', kind: 'pool_place', poolId: 'pool-A', rank: 1 }] },
     );
     expect(computeAdvancingSeeds(draw, 'p1')![0]!.registrationId).toBe(1);
+  });
+});
+
+function standingRow(draw: PoolDrawShape, registrationId: number) {
+  return computePhaseStandings(draw, 'p1')!.overall.rows.find((r) => r.registrationId === registrationId)!;
+}
+
+describe('point spiel standings', () => {
+  const settings = { usePointSpiel: true as const };
+
+  test('event points include the win, ends won, and points scored', () => {
+    const scored = pointSpielScoreForEnds(DEFAULT_POINT_SPIEL_SETTINGS, [2, 0, 1], [0, 0, 0]);
+    expect(scored).toEqual({ eventPoints: [5 + 2 + 0.75, 0], outcome: 0 });
+  });
+
+  test('a tied game gives both teams the tie points', () => {
+    const scored = pointSpielScoreForEnds(DEFAULT_POINT_SPIEL_SETTINGS, [1, 0], [0, 1]);
+    expect(scored).toEqual({ eventPoints: [2 + 1 + 0.25, 2 + 1 + 0.25], outcome: 'tie' });
+  });
+
+  test('a blank end awards neither an end win nor points scored', () => {
+    const scored = pointSpielScoreForEnds(DEFAULT_POINT_SPIEL_SETTINGS, [0], [0]);
+    expect(scored).toEqual({ eventPoints: [2, 2], outcome: 'tie' });
+  });
+
+  test('mercy end ignores later end wins and points scored, and the win uses the full score', () => {
+    const scored = pointSpielScoreForEnds(
+      { ...DEFAULT_POINT_SPIEL_SETTINGS, mercyEnd: 6 },
+      [3, 0, 0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 5, 5],
+    );
+    expect(scored).toEqual({ eventPoints: [1 + 0.75, 5], outcome: 1 });
+  });
+
+  test('ranks by event points even when the game loser earned more', () => {
+    const draw = buildDraw(
+      { A: [1, 2] },
+      [
+        {
+          a: 1,
+          b: 2,
+          points: [1, 0],
+          ends: {
+            side0: [10, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            side1: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+          },
+        },
+      ],
+      { settings },
+    );
+    expect(poolOrder(draw, 'A')).toEqual([[2], [1]]);
+    expect(standingRow(draw, 1)).toMatchObject({ wins: 1, losses: 0, points: 8.5 });
+    expect(standingRow(draw, 2)).toMatchObject({ wins: 0, losses: 1, points: 11.25 });
+  });
+
+  test('wins follow the end totals when stored standing points disagree', () => {
+    const draw = buildDraw(
+      { A: [1, 2] },
+      [{ a: 1, b: 2, points: [1, 0], ends: { side0: [0], side1: [1] } }],
+      { settings },
+    );
+    expect(standingRow(draw, 1)).toMatchObject({ wins: 0, losses: 1, points: 0 });
+    expect(standingRow(draw, 2)).toMatchObject({ wins: 1, losses: 0, points: 6.25 });
+  });
+
+  test('an incomplete end-by-end game does not count', () => {
+    const draw = buildDraw(
+      { A: [1, 2] },
+      [{ a: 1, b: 2, points: [1, 0], ends: { side0: [3], side1: [0], complete: false } }],
+      { settings },
+    );
+    const standings = computePhaseStandings(draw, 'p1')!;
+    expect(standings.hasResults).toBe(false);
+    expect(standings.final).toBe(false);
+    expect(standingRow(draw, 1)).toMatchObject({ gamesPlayed: 0, wins: 0, points: 0 });
+  });
+
+  test('head-to-head compares event points from the games between the teams', () => {
+    const draw = buildDraw(
+      { A: [1, 2, 3] },
+      [
+        { a: 2, b: 3, ends: { side0: [2], side1: [0] } },
+        { a: 3, b: 1, ends: { side0: [2], side1: [0] } },
+      ],
+      { settings },
+    );
+    expect(poolOrder(draw, 'A')).toEqual([[2], [3], [1]]);
   });
 });
 

@@ -58,6 +58,38 @@ describe('discounted fees', () => {
     ).toBe(30000);
   });
 
+  test('winter-only dollar discount is subtracted before a percentage discount', () => {
+    expect(
+      computeDiscountedRegularMembershipFeeMinor({
+        baseRegularMinor: 40000,
+        studentDiscountClaimed: true,
+        reciprocalDiscountClaimed: false,
+        winterOnlyDiscountApplies: true,
+        availableDiscounts: {
+          student: { amountType: 'percent', value: 10 },
+          reciprocal: { amountType: 'percent', value: 0 },
+          winterOnly: { amountType: 'dollar', value: 50 },
+        },
+      }),
+    ).toBe(31500);
+  });
+
+  test('winter-only discount is omitted when it does not apply', () => {
+    expect(
+      computeDiscountedRegularMembershipFeeMinor({
+        baseRegularMinor: 40000,
+        studentDiscountClaimed: false,
+        reciprocalDiscountClaimed: false,
+        winterOnlyDiscountApplies: false,
+        availableDiscounts: {
+          student: { amountType: 'dollar', value: 0 },
+          reciprocal: { amountType: 'dollar', value: 0 },
+          winterOnly: { amountType: 'dollar', value: 50 },
+        },
+      }),
+    ).toBe(40000);
+  });
+
   test('dollar discounts still reduce membership fees', () => {
     expect(
       computeDiscountedRegularMembershipFeeMinor({

@@ -83,6 +83,8 @@ import {
 } from './registrationUnpaidImmediateDeferral.js';
 import { computeRegistrationNetPaidMinor, loadPlacedRosterChargeSet } from './registrationBillingService.js';
 import { remainingDueMinor, staffPaidRegistrationAdjustment } from './registrationBillingMath.js';
+import { loadExistingSeasonMembershipForRegistration } from './existingSeasonMembership.js';
+import { resolveExistingSeasonMembership } from '../utils/seasonMembershipRank.js';
 
 export const REGISTRATION_IMMEDIATE_PAYMENT_CONFIRMATION_MESSAGE =
   'After making these changes to your registration, your league placements are now confirmed, so payment can be taken immediately. Click continue to proceed to checkout. Your registration updates will be confirmed after payment is received.';
@@ -140,6 +142,8 @@ export type RegistrationMembershipPaymentPayload = {
   spareOnlyIcePrivilegeFeeMinor: number;
   noMembershipEligible: boolean;
   hasLifetimeMembership: boolean;
+  /** Season membership already granted by a different registration. Null when this registration must purchase one. */
+  existingSeasonMembership: 'regular' | 'social' | 'junior_recreational' | null;
   feePreview: RegistrationFeePreview;
   paymentDecision: RegistrationPaymentDecision;
   paymentDeadlineAt: string | null;
@@ -957,11 +961,13 @@ function mapDiscountSlotForPublic(slot: { amountType: 'dollar' | 'percent'; amou
 export async function getPublicRegistrationDiscountSettings(): Promise<{
   student: RegistrationPublicDiscountSlot;
   reciprocal: RegistrationPublicDiscountSlot;
+  winterOnly: RegistrationPublicDiscountSlot;
 }> {
   const { discountSettings } = await loadRegistrationSettings();
   return {
     student: mapDiscountSlotForPublic(discountSettings.student),
     reciprocal: mapDiscountSlotForPublic(discountSettings.reciprocal),
+    winterOnly: mapDiscountSlotForPublic(discountSettings.winterOnly),
   };
 }
 
@@ -1056,19 +1062,30 @@ async function buildRegistrationContextFromSourceRow(
     RegistrationContext['juniorAssistance'] | undefined,
   ] = [{}, [], [], [], [], [], undefined];
   const shouldLoadLeagues = options.registrationId != null || options.includeSessionLeagues === true;
-  const [loadedLeagues, loadedSelections, priorities, activeLeagueIds, existingSabbaticals, existingWaitlistEntries, juniorAssistance] = shouldLoadLeagues
-    ? await Promise.all([
-        loadLeaguesForSession(registration.session_id, defaultLeagueFeeMinor, {
+  const [leagueState, existingSeasonMembership] = await Promise.all([
+    shouldLoadLeagues
+      ? Promise.all([
+          loadLeaguesForSession(registration.session_id, defaultLeagueFeeMinor, {
+            excludeRegistrationId: options.registrationId,
+          }),
+          options.registrationId ? loadRegistrationSelections(options.registrationId) : Promise.resolve([]),
+          options.registrationId ? loadRegistrationLeaguePriorities(options.registrationId) : Promise.resolve([]),
+          memberId ? loadActiveLeagueIds(memberId, registration.session_id) : Promise.resolve([]),
+          memberId ? loadExistingSabbaticals(memberId) : Promise.resolve([]),
+          memberId ? loadExistingWaitlistEntriesForMember(memberId, registration.session_id) : Promise.resolve([]),
+          options.registrationId ? loadJuniorAssistance(options.registrationId) : Promise.resolve(undefined),
+        ])
+      : Promise.resolve(emptyContextState),
+    memberId
+      ? loadExistingSeasonMembershipForRegistration({
+          memberId,
+          seasonId: registration.season_id,
           excludeRegistrationId: options.registrationId,
-        }),
-        options.registrationId ? loadRegistrationSelections(options.registrationId) : Promise.resolve([]),
-        options.registrationId ? loadRegistrationLeaguePriorities(options.registrationId) : Promise.resolve([]),
-        memberId ? loadActiveLeagueIds(memberId, registration.session_id) : Promise.resolve([]),
-        memberId ? loadExistingSabbaticals(memberId) : Promise.resolve([]),
-        memberId ? loadExistingWaitlistEntriesForMember(memberId, registration.session_id) : Promise.resolve([]),
-        options.registrationId ? loadJuniorAssistance(options.registrationId) : Promise.resolve(undefined),
-      ])
-    : emptyContextState;
+        })
+      : Promise.resolve(null),
+  ]);
+  const [loadedLeagues, loadedSelections, priorities, activeLeagueIds, existingSabbaticals, existingWaitlistEntries, juniorAssistance] =
+    leagueState;
   const leagues = filterLeaguesForSpecialLink(loadedLeagues, specialLinkConstraints);
   const selections = omitLeaveBehindSelectionsForListedLeagues(loadedSelections, priorities);
   const participatedLeagueIds = Array.from(
@@ -1122,6 +1139,10 @@ async function buildRegistrationContextFromSourceRow(
     },
     submittedByMemberId: registration.submitted_by_member_id,
     membershipOption,
+    existingSeasonMembership,
+    isSocialToRegularUpgrade:
+      existingSeasonMembership === 'social' &&
+      (membershipOption === 'regular' || membershipOption === 'regular_spare_only'),
     experience: {
       type: experienceType,
       selfReportedYears: selected.experienceSelfReportedYears,
@@ -1291,6 +1312,7 @@ export async function getGuestMembershipPaymentPreview(input: GuestMembershipPay
     spareOnlyIcePrivilegeFeeMinor: context.priceConfig.spareOnlyIcePrivilegeFeeMinor,
     noMembershipEligible: false,
     hasLifetimeMembership: context.registrant.hasLifetimeMembership === true,
+    existingSeasonMembership: context.existingSeasonMembership ?? null,
     feePreview: evaluation.feePreview,
     paymentDecision: evaluation.paymentDecision,
     ...deadlineFields,
@@ -1322,6 +1344,7 @@ export async function getRegistrationMembershipPaymentPayload(
     spareOnlyIcePrivilegeFeeMinor: context.priceConfig.spareOnlyIcePrivilegeFeeMinor,
     noMembershipEligible: canChooseNoMembership(context),
     hasLifetimeMembership: context.registrant.hasLifetimeMembership === true,
+    existingSeasonMembership: context.existingSeasonMembership ?? null,
     feePreview: evaluation.feePreview,
     paymentDecision: evaluation.paymentDecision,
     ...deadlineFields,
@@ -3316,22 +3339,43 @@ async function applyConfirmedRegistrationEntitlementsInTx(input: {
     .set({ payment_status: 'paid', updated_at: sql`CURRENT_TIMESTAMP` })
     .where(eq(schema.curlingSabbaticalSessions.registration_id, input.registration.id));
 
-  const [existingMembership] = await input.tx
-    .select({ id: schema.seasonMemberships.id })
+  const heldMemberships: Array<{
+    membershipType: 'regular' | 'social' | 'junior_recreational';
+    sourceRegistrationId: number | null;
+  }> = await input.tx
+    .select({
+      membershipType: schema.seasonMemberships.membership_type,
+      sourceRegistrationId: schema.seasonMemberships.source_registration_id,
+    })
     .from(schema.seasonMemberships)
-    .where(eq(schema.seasonMemberships.source_registration_id, input.registration.id))
-    .limit(1);
-  if (!existingMembership && input.registration.membership_option !== 'none') {
-    const membershipType =
-      input.registration.membership_option === 'social'
-        ? 'social'
-        : input.registration.membership_option === 'junior_recreational'
-          ? 'junior_recreational'
-          : 'regular';
+    .where(
+      and(
+        eq(schema.seasonMemberships.member_id, input.curlerMemberId),
+        eq(schema.seasonMemberships.season_id, input.registration.season_id),
+        inArray(schema.seasonMemberships.status, ['pending', 'active']),
+      ),
+    );
+  const ownMembership = heldMemberships.find((row) => row.sourceRegistrationId === input.registration.id);
+  const priorMembership = resolveExistingSeasonMembership(
+    heldMemberships
+      .filter((row) => row.sourceRegistrationId !== input.registration.id)
+      .map((row) => ({ membershipType: row.membershipType })),
+  );
+  const membershipTypeForGrant =
+    input.registration.membership_option === 'social'
+      ? 'social'
+      : input.registration.membership_option === 'junior_recreational'
+        ? 'junior_recreational'
+        : 'regular';
+  const priorMembershipCoversSelection =
+    priorMembership === 'regular' ||
+    (priorMembership === 'social' && membershipTypeForGrant === 'social') ||
+    (priorMembership === 'junior_recreational' && membershipTypeForGrant === 'junior_recreational');
+  if (!ownMembership && input.registration.membership_option !== 'none' && !priorMembershipCoversSelection) {
     await input.tx.insert(schema.seasonMemberships).values({
       member_id: input.curlerMemberId,
       season_id: input.registration.season_id,
-      membership_type: membershipType,
+      membership_type: membershipTypeForGrant,
       starts_at: dateColumnValue(input.season.start_date),
       ends_at: dateColumnValue(input.season.end_date),
       source_registration_id: input.registration.id,

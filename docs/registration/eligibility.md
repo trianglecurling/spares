@@ -51,6 +51,8 @@ Social membership:
 
 A social member may later upgrade to regular membership, but pays full regular membership price with no credit and no discounts.
 
+Someone who already has a regular membership for the season does not choose membership again when registering for a later session in that season. Someone who only has a social membership still sees the membership step, which says they already have a social membership and offers a regular membership purchase.
+
 ### Sabbatical-only
 
 A member taking only sabbatical does not need to buy regular membership.

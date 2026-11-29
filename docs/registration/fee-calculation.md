@@ -52,6 +52,16 @@ If a social member upgrades to regular membership later:
 - They receive no credit for the social membership fee.
 - They receive no discounts on the upgrade.
 
+### Membership already held for the season
+
+Membership belongs to the season, not to one session.
+
+If the curler already has an active or pending regular membership for the registration's season, do not charge regular membership again and skip the membership choice step.
+
+If the curler already has a social membership for that season, do not charge social membership again. The membership step stays available so they can keep that social membership or purchase a regular membership under the upgrade rules above.
+
+The registration that first purchased the membership is still charged for it. A later registration in the same season is not.
+
 ### Junior Recreational
 
 Junior Recreational has a flat fee that covers membership and program participation.

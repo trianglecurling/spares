@@ -18,7 +18,9 @@ type PoolStandingsTablesProps = {
 };
 
 function formatNumber(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
+  if (!Number.isFinite(n)) return '—';
+  const rounded = Math.round(n * 100) / 100;
+  return String(rounded);
 }
 
 function formatPercent(p: number | null): string {
@@ -37,8 +39,9 @@ export default function PoolStandingsTables({
   const { settings } = standings;
   const allRows = standings.overall.rows;
   const showTies = allRows.some((r) => r.ties > 0);
-  const showPoints = settings.pointsPossiblePerGame !== 1;
-  const showPercent = settings.rankBy === 'percentage';
+  const showPoints = settings.usePointSpiel || settings.pointsPossiblePerGame !== 1;
+  const showPercent = !settings.usePointSpiel && settings.rankBy === 'percentage';
+  const pointsHeader = settings.usePointSpiel ? 'Event points' : 'Points';
   const showTiebreak = allRows.some((r) => r.tiebreak != null);
   const poolNameById = new Map(standings.pools.map((p) => [p.pool.id, p.pool.name]));
   const pools = onlyPoolId ? standings.pools.filter((p) => p.pool.id === onlyPoolId) : standings.pools;
@@ -70,7 +73,7 @@ export default function PoolStandingsTables({
                 <th scope="col" className="app-table-th text-right">W</th>
                 <th scope="col" className="app-table-th text-right">L</th>
                 {showTies ? <th scope="col" className="app-table-th text-right">T</th> : null}
-                {showPoints ? <th scope="col" className="app-table-th text-right">Points</th> : null}
+                {showPoints ? <th scope="col" className="app-table-th text-right">{pointsHeader}</th> : null}
                 {showPercent ? <th scope="col" className="app-table-th text-right">%</th> : null}
                 {showTiebreak ? (
                   <th scope="col" className="app-table-th text-right">{settings.tiebreakLabel}</th>

@@ -190,6 +190,7 @@ export type RegistrationMembershipPaymentPayload = {
   isFirstSessionOfSeason: boolean;
   knownExperienceYears: number;
   hasLifetimeMembership?: boolean;
+  existingSeasonMembership?: 'regular' | 'social' | 'junior_recreational' | null;
   feePreview?: {
     totalDueMinor: number;
   };
@@ -245,7 +246,9 @@ export type RegistrationWindow = {
   availableDiscounts?: {
     student: { amountType: 'dollar' | 'percent'; value: number };
     reciprocal: { amountType: 'dollar' | 'percent'; value: number };
+    winterOnly?: { amountType: 'dollar' | 'percent'; value: number };
   };
+  isFirstSessionOfSeason?: boolean;
   membershipFees?: {
     regularMinor: number;
     socialMinor: number;

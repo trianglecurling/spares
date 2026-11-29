@@ -19,6 +19,7 @@ import MemberEmail from '../../components/MemberEmail';
 import Modal from '../../components/Modal';
 import PageTabs from '../../components/PageTabs';
 import AdminEventDetailsArticlePanel from './AdminEventDetailsArticlePanel';
+import AdminEventCoordinatorTeamsPanel from './AdminEventCoordinatorTeamsPanel';
 import AdminEventTournamentPanel from './AdminEventTournamentPanel';
 import AdminEventWaitlistPanel from './AdminEventWaitlistPanel';
 import {
@@ -179,6 +180,7 @@ type EventEditorSavePayload = {
   visibility: string;
   calendarTypeIds: string[];
   tournamentFormat: TournamentFormat | null;
+  teamManagement: 'registrant' | 'coordinator' | null;
   published: boolean;
   capacity: number | null;
   feeMinor: number;
@@ -220,6 +222,17 @@ const EVENT_CALENDAR_CHOICE_OPTIONS: ChoiceOption<string>[] = EVENT_CALENDAR_TYP
 const TOURNAMENT_FORMAT_OPTIONS: ChoiceOption<TournamentFormat>[] = [
   { value: 'fours', label: 'Fours' },
   { value: 'doubles', label: 'Doubles' },
+];
+
+const TEAM_MANAGEMENT_OPTIONS: ChoiceOption<'registrant' | 'coordinator'>[] = [
+  {
+    value: 'coordinator',
+    label: 'Teams are managed by the bonspiel coordinator',
+  },
+  {
+    value: 'registrant',
+    label: 'Registrants manage their own teams',
+  },
 ];
 
 const EVENT_VISIBILITY_OPTIONS: ChoiceOption<string>[] = [
@@ -283,6 +296,8 @@ export default function AdminEventEditor() {
   const [visibility, setVisibility] = useState('public');
   const [calendarTypeIds, setCalendarTypeIds] = useState<EventCalendarTypeId[]>([]);
   const [tournamentFormat, setTournamentFormat] = useState<TournamentFormat | null>(null);
+  const [teamManagement, setTeamManagement] = useState<'registrant' | 'coordinator'>('registrant');
+  const [savedTeamManagement, setSavedTeamManagement] = useState<'registrant' | 'coordinator'>('registrant');
   const [tournamentTeamsPublished, setTournamentTeamsPublished] = useState(false);
   const [tournamentDrawPublished, setTournamentDrawPublished] = useState(false);
   const [published, setPublished] = useState(false);
@@ -338,6 +353,7 @@ export default function AdminEventEditor() {
   const [copyEmailRecipientMode, setCopyEmailRecipientMode] = useState<CopyEmailRecipientMode>('all_players');
   const copyEmailStatusesInputId = useId();
   const copyEmailRecipientsInputId = useId();
+  const teamManagementLabelId = useId();
 
   // Special links
   const [specialLinks, setSpecialLinks] = useState<SpecialLink[]>([]);
@@ -362,11 +378,14 @@ export default function AdminEventEditor() {
       ...(showWaitlistTab ? (['waitlist'] as const) : []),
       'links',
     ] as const;
+    if (isBonspielEvent && savedTeamManagement === 'coordinator') {
+      return ['details', 'tournament', 'teams', ...tail] as const;
+    }
     if (isBonspielEvent) {
       return ['details', 'tournament', ...tail] as const;
     }
     return ['details', ...tail] as const;
-  }, [isNew, isBonspielEvent, showWaitlistTab]);
+  }, [isNew, isBonspielEvent, savedTeamManagement, showWaitlistTab]);
 
   type SecondaryTabKey = (typeof secondaryTabKeys)[number];
   type TabKey = 'settings' | SecondaryTabKey;
@@ -428,6 +447,9 @@ export default function AdminEventEditor() {
         setVisibility(e.visibility || 'public');
         setCalendarTypeIds(normalizeCalendarTypeIds(e.calendarTypeIds));
         setTournamentFormat(normalizeTournamentFormat(e.tournamentFormat));
+        const loadedTeamManagement = e.teamManagement === 'coordinator' ? 'coordinator' : 'registrant';
+        setTeamManagement(loadedTeamManagement);
+        setSavedTeamManagement(loadedTeamManagement);
         setTournamentTeamsPublished((e.tournamentTeamsPublished ?? 0) === 1);
         setTournamentDrawPublished((e.tournamentDrawPublished ?? 0) === 1);
         setPublished(!!e.published);
@@ -604,6 +626,7 @@ export default function AdminEventEditor() {
       visibility,
       calendarTypeIds,
       tournamentFormat: hasBonspielCalendarType(calendarTypeIds) ? tournamentFormat : null,
+      teamManagement: hasBonspielCalendarType(calendarTypeIds) ? teamManagement : null,
       published,
       capacity: capacity ? parseInt(capacity, 10) : null,
       feeMinor: toMinor(feeDollars),
@@ -651,6 +674,10 @@ export default function AdminEventEditor() {
         const nextSlug = (res.data as { slug?: string })?.slug || savedEventSlug;
         setSavedEventSlug(nextSlug);
         if (nextSlug) setSlug(nextSlug);
+        const nextTeamManagement =
+          hasBonspielCalendarType(calendarTypeIds) && teamManagement === 'coordinator' ? 'coordinator' : 'registrant';
+        setSavedTeamManagement(nextTeamManagement);
+        setTeamManagement(nextTeamManagement);
         showAlert('Event saved', 'success');
       }
     } catch (err) {
@@ -1448,6 +1475,9 @@ export default function AdminEventEditor() {
       ? [
           { key: 'details' as const, label: 'Details' },
           ...(isBonspielEvent ? [{ key: 'tournament' as const, label: 'Tournament' }] : []),
+          ...(isBonspielEvent && savedTeamManagement === 'coordinator'
+            ? [{ key: 'teams' as const, label: 'Teams' }]
+            : []),
           { key: 'linked-sessions' as const, label: 'Linked sessions' },
           { key: 'registrations' as const, label: 'Registrations' },
           ...(showWaitlistTab ? [{ key: 'waitlist' as const, label: 'Waitlist' }] : []),
@@ -1621,6 +1651,30 @@ export default function AdminEventEditor() {
                     </FormField>
                   )}
                 </div>
+                {isBonspielEvent && (
+                  <FormField
+                    label="Team management"
+                    labelId={teamManagementLabelId}
+                    required
+                    className="max-w-xl"
+                    helperText={
+                      teamManagement === 'coordinator' && savedTeamManagement !== 'coordinator'
+                        ? 'Save the event to add the Teams tab. The coordinator builds teams from confirmed registrants. People are not placed on a team automatically.'
+                        : 'Registrants manage their own teams uses the lineup from registration. Coordinator-managed teams are built from individual registrants on the Teams tab.'
+                    }
+                  >
+                    <ChoiceInput<'registrant' | 'coordinator'>
+                      layout="block"
+                      ariaLabelledBy={teamManagementLabelId}
+                      name="event-team-management"
+                      options={TEAM_MANAGEMENT_OPTIONS}
+                      value={teamManagement}
+                      onChange={(next) => {
+                        if (next === 'coordinator' || next === 'registrant') setTeamManagement(next);
+                      }}
+                    />
+                  </FormField>
+                )}
                 <FormCheckbox
                   label="Published"
                   checked={published}
@@ -2360,6 +2414,10 @@ export default function AdminEventEditor() {
             articleId={linkedArticleId}
             onArticleIdChange={setLinkedArticleId}
           />
+        )}
+
+        {activeTab === 'teams' && !isNew && eventId != null && isBonspielEvent && savedTeamManagement === 'coordinator' && (
+          <AdminEventCoordinatorTeamsPanel eventId={eventId} tournamentFormat={tournamentFormat ?? 'fours'} />
         )}
 
         {activeTab === 'tournament' && !isNew && eventId != null && isBonspielEvent && (
