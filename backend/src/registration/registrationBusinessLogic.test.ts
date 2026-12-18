@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ageOnLeagueStart, calculateClubExperienceYears, totalExperienceYears } from './registrationAgeExperience.js';
 import { evaluateRegistrationDraft } from './evaluateRegistrationDraft.js';
+import { resolveSubmittedRegistrationState } from './registrationMembershipPaymentService.js';
 import { calculateRegistrationFees, staffEditRegistrationFeePreview } from './registrationFeeCalculator.js';
 import { validateLeagueEligibility, validateSpareOnlyEligibility, validateWaitlistEligibility } from './registrationEligibility.js';
 import { validateLeaguePriorities } from './leaguePriorityEvaluation.js';
@@ -1003,5 +1004,74 @@ describe('registration business logic', () => {
     expect(evaluated.paymentDecision.outcome).toBe('deferred_payment');
     expect(evaluated.paymentDecision.deferralReasons).toContain('play_in_placement_pending');
     expect(evaluated.paymentDecision.createStripeCheckoutNow).toBe(false);
+  });
+
+  test('resolveSubmittedRegistrationState preserves priority period for submitted registrations viewed when window is closed or open', () => {
+    const transitions = [
+      { state: 'priority', effectiveAt: '2026-12-20T12:00:00Z' },
+      { state: 'open', effectiveAt: '2027-01-02T12:00:00Z' },
+      { state: 'closed', effectiveAt: '2027-01-08T12:00:00Z' },
+    ];
+
+    // Unsubmitted drafts keep live window state
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: null,
+        liveWindowState: 'closed',
+        transitions,
+      }),
+    ).toBe('closed');
+
+    // Early-access submission viewed by admin without early-access unlock (window is closed)
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: '2026-12-18T15:00:00Z',
+        liveWindowState: 'closed',
+        transitions: [],
+      }),
+    ).toBe('priority');
+
+    // Priority submission viewed after open or closed transition
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: '2026-12-22T15:00:00Z',
+        liveWindowState: 'open',
+        transitions,
+      }),
+    ).toBe('priority');
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: '2026-12-22T15:00:00Z',
+        liveWindowState: 'closed',
+        transitions,
+      }),
+    ).toBe('priority');
+
+    // Open-period submission stays open even after registration closes
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: '2027-01-03T15:00:00Z',
+        liveWindowState: 'closed',
+        transitions,
+      }),
+    ).toBe('open');
+
+    // Late special-link submission after close stays open
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: '2027-01-10T15:00:00Z',
+        liveWindowState: 'closed',
+        transitions,
+        hasSpecialLink: true,
+      }),
+    ).toBe('open');
+    expect(
+      resolveSubmittedRegistrationState({
+        submittedAt: '2026-12-18T15:00:00Z',
+        liveWindowState: 'closed',
+        transitions: [],
+        hasSpecialLink: true,
+      }),
+    ).toBe('open');
   });
 });

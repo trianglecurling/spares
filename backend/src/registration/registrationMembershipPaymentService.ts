@@ -71,6 +71,7 @@ import { assignWaitlistJoinOrder, isLifetimeWaitlistMember } from './waitlistQue
 import { syncMemberOtherClubExperienceYears } from './otherClubExperienceSync.js';
 import { loadExistingWaitlistEntriesForMember, waitlistEntryIncludesMember } from './waitlistMemberMembership.js';
 import { loadMembersRosteredForWaitlist } from './waitlistRosterExclusion.js';
+import { timestampToMillis } from './waitlistOfferPreference.js';
 import { sendWaitlistEntryJoinedNotifications } from './waitlistJoinedNotificationService.js';
 import type { Member } from '../types.js';
 import { memberCanManageRegistrations } from '../utils/registrationStaffAccess.js';
@@ -1080,7 +1081,61 @@ type RegistrationMembershipPaymentSourceRow = {
   usa_curling_membership_opt_in?: number | null;
   uswca_membership_opt_in?: number | null;
   special_link_id?: number | null;
+  submitted_at?: Date | string | null;
 };
+
+export function resolveSubmittedRegistrationState(input: {
+  submittedAt: Date | string | number | null | undefined;
+  liveWindowState: 'closed' | 'priority' | 'open';
+  transitions: Array<{ state: string; effectiveAt: Date | string | number | null | undefined }>;
+  hasSpecialLink?: boolean;
+}): 'closed' | 'priority' | 'open' {
+  const submittedMs = timestampToMillis(input.submittedAt);
+  if (submittedMs == null) return input.liveWindowState;
+
+  const normalized = input.transitions
+    .map((row) => ({ state: row.state, ms: timestampToMillis(row.effectiveAt) }))
+    .filter((row): row is { state: string; ms: number } => row.ms != null)
+    .sort((left, right) => left.ms - right.ms);
+
+  const firstOpen = normalized.find((row) => row.state === 'open');
+  if (firstOpen && submittedMs >= firstOpen.ms) {
+    return 'open';
+  }
+
+  if (input.hasSpecialLink) {
+    const activeAtSubmit = normalized.filter((row) => row.ms <= submittedMs).at(-1);
+    return activeAtSubmit?.state === 'priority' ? 'priority' : 'open';
+  }
+
+  return 'priority';
+}
+
+async function resolveRegistrationStateForSourceRow(
+  registration: Pick<RegistrationMembershipPaymentSourceRow, 'season_id' | 'session_id' | 'submitted_at' | 'special_link_id'>,
+  liveWindowState: 'closed' | 'priority' | 'open',
+): Promise<'closed' | 'priority' | 'open'> {
+  if (registration.submitted_at == null) return liveWindowState;
+  const { db, schema } = getDrizzleDb();
+  const transitions = await db
+    .select({
+      state: schema.registrationStateTransitions.state,
+      effectiveAt: schema.registrationStateTransitions.effective_at,
+    })
+    .from(schema.registrationStateTransitions)
+    .where(
+      and(
+        eq(schema.registrationStateTransitions.season_id, registration.season_id),
+        eq(schema.registrationStateTransitions.session_id, registration.session_id),
+      ),
+    );
+  return resolveSubmittedRegistrationState({
+    submittedAt: registration.submitted_at,
+    liveWindowState,
+    transitions,
+    hasSpecialLink: registration.special_link_id != null,
+  });
+}
 
 async function buildRegistrationContextFromSourceRow(
   registration: RegistrationMembershipPaymentSourceRow,
@@ -1133,7 +1188,7 @@ async function buildRegistrationContextFromSourceRow(
     RegistrationContext['juniorAssistance'] | undefined,
   ] = [{}, [], [], [], [], [], undefined];
   const shouldLoadLeagues = options.registrationId != null || options.includeSessionLeagues === true;
-  const [leagueState, existingSeasonMembership] = await Promise.all([
+  const [leagueState, existingSeasonMembership, registrationState] = await Promise.all([
     shouldLoadLeagues
       ? Promise.all([
           loadLeaguesForSession(registration.session_id, defaultLeagueFeeMinor, {
@@ -1154,6 +1209,7 @@ async function buildRegistrationContextFromSourceRow(
           excludeRegistrationId: options.registrationId,
         })
       : Promise.resolve(null),
+    resolveRegistrationStateForSourceRow(registration, window.state),
   ]);
   const [loadedLeagues, loadedSelections, priorities, activeLeagueIds, existingSabbaticals, existingWaitlistEntries, juniorAssistance] =
     leagueState;
@@ -1207,7 +1263,7 @@ async function buildRegistrationContextFromSourceRow(
       startDate: window.session.startDate ?? '',
       endDate: window.session.endDate ?? '',
     },
-    registrationState: window.state,
+    registrationState,
     isFirstSessionOfSeason: await isFirstSessionOfSeason(registration.season_id, registration.session_id),
     registrant: {
       memberId: registration.curler_member_id,
