@@ -30,7 +30,7 @@ describe('tuesdayBackupWaitlist', () => {
       { id: 30, waitlistId: 300, priorityRank: 3, joinedAt: '2026-01-03T00:00:00Z' },
     ];
 
-    expect(promoteBackupWaitlistOrder(entries, 300, new Set())).toEqual([
+    expect(promoteBackupWaitlistOrder(entries, 300)).toEqual([
       { id: 30, waitlistId: 300, priorityRank: 1 },
       { id: 10, waitlistId: 100, priorityRank: 2 },
       { id: 20, waitlistId: 200, priorityRank: 3 },
@@ -44,24 +44,9 @@ describe('tuesdayBackupWaitlist', () => {
       { id: 40, waitlistId: 400, priorityRank: 1, joinedAt: '2026-02-01T00:00:00Z' },
     ];
 
-    expect(promoteBackupWaitlistOrder(entries, 400, new Set())).toEqual([
+    expect(promoteBackupWaitlistOrder(entries, 400)).toEqual([
       { id: 40, waitlistId: 400, priorityRank: 1 },
       { id: 10, waitlistId: 100, priorityRank: 2 },
-      { id: 20, waitlistId: 200, priorityRank: 3 },
-    ]);
-  });
-
-  test('keeps team (BYOT) waitlists clamped above individual waitlists', () => {
-    const entries = [
-      { id: 10, waitlistId: 100, priorityRank: 1, joinedAt: '2026-01-01T00:00:00Z' },
-      { id: 20, waitlistId: 200, priorityRank: 2, joinedAt: '2026-01-02T00:00:00Z' },
-      { id: 30, waitlistId: 300, priorityRank: 3, joinedAt: '2026-01-03T00:00:00Z' },
-    ];
-
-    // Waitlist 100 is a BYOT waitlist; promoting individual waitlist 300 still keeps 100 at #1
-    expect(promoteBackupWaitlistOrder(entries, 300, new Set([100]))).toEqual([
-      { id: 10, waitlistId: 100, priorityRank: 1 },
-      { id: 30, waitlistId: 300, priorityRank: 2 },
       { id: 20, waitlistId: 200, priorityRank: 3 },
     ]);
   });

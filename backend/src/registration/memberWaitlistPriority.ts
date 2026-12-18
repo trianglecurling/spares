@@ -14,7 +14,6 @@ import { getMemberWaitlistJoinContext, joinMemberWaitlist } from './memberWaitli
 import { getActiveWaitlistEntryPosition } from './waitlistEntityService.js';
 import { listWaitlistsOverview } from './waitlistStaffService.js';
 import { hydrateTeamRosterPlacementsForEntry } from './waitlistTeamRoster.js';
-import { clampWaitlistPreferenceOrder, isWaitlistPreferenceOrderClamped } from './waitlistPreferenceOrder.js';
 import { sendWaitlistEntriesJoinedNotifications } from './waitlistJoinedNotificationService.js';
 
 export { sortMemberWaitlistPriorityEntries, type MemberWaitlistPrioritySortKey };
@@ -184,37 +183,7 @@ function requiresByotRoster(waitlist: WaitlistOverview | undefined): boolean {
   return (waitlist?.attachedLeagues ?? []).some((league) => league.leagueType === 'bring_your_own_team');
 }
 
-function withRosterFlag<T extends { waitlistId: number }>(
-  entries: T[],
-  waitlistById: Map<number, WaitlistOverview>,
-): Array<T & { requiresByotRoster: boolean }> {
-  return entries.map((entry) => ({
-    ...entry,
-    requiresByotRoster: requiresByotRoster(waitlistById.get(entry.waitlistId)),
-  }));
-}
-
-async function persistClampedPreferenceOrder(
-  entries: ActiveEntryRow[],
-  waitlistById: Map<number, WaitlistOverview>,
-  actorMemberId: number,
-  reason: string,
-): Promise<ActiveEntryRow[]> {
-  const sorted = sortMemberWaitlistPriorityEntries(withRosterFlag(entries, waitlistById));
-  if (isWaitlistPreferenceOrderClamped(sorted)) {
-    return sorted;
-  }
-  const clamped = clampWaitlistPreferenceOrder(sorted);
-  await persistPriorityRanks(compactPriorityRanks(clamped.map((entry) => entry.id)), actorMemberId, reason);
-  const byId = new Map(clamped.map((entry, index) => [entry.id, { ...entry, priorityRank: index + 1 }]));
-  return entries
-    .map((entry) => byId.get(entry.id) ?? entry)
-    .sort((left, right) => (left.priorityRank ?? 0) - (right.priorityRank ?? 0));
-}
-
 async function backfillMemberWaitlistPreference(memberId: number): Promise<ActiveEntryRow[]> {
-  const overview = await listWaitlistsOverview();
-  const waitlistById = new Map(overview.waitlists.map((waitlist) => [waitlist.id, waitlist]));
   const entries = await loadAllActiveEntriesForMember(memberId);
   const fills = fillNullPriorityRanks(
     entries.map((entry) => ({
@@ -227,12 +196,7 @@ async function backfillMemberWaitlistPreference(memberId: number): Promise<Activ
     await persistPriorityRanks(fills, memberId, 'Backfill waitlist preference from join order.');
   }
   const afterFill = fills.length > 0 ? await loadAllActiveEntriesForMember(memberId) : entries;
-  return persistClampedPreferenceOrder(
-    afterFill,
-    waitlistById,
-    memberId,
-    'Clamp waitlist preference so team waitlists stay above individual waitlists.',
-  );
+  return sortMemberWaitlistPriorityEntries(afterFill);
 }
 
 export async function assignTrailingWaitlistPriorityRank(memberId: number, entryId: number): Promise<void> {
@@ -268,10 +232,7 @@ export async function getMemberWaitlists(member: Member) {
   const overview = await listWaitlistsOverview();
   const waitlistById = new Map(overview.waitlists.map((waitlist) => [waitlist.id, waitlist]));
   const pendingByEntryId = await loadPendingOffersByEntryId(entries.map((entry) => entry.id));
-  const byotWaitlistIds = new Set(
-    overview.waitlists.filter((waitlist) => requiresByotRoster(waitlist)).map((waitlist) => waitlist.id),
-  );
-  const sorted = orderMemberWaitlistPreference(entries, byotWaitlistIds);
+  const sorted = orderMemberWaitlistPreference(entries);
   const sessionIds = [
     ...new Set(
       sorted.flatMap((entry) =>
@@ -410,8 +371,6 @@ export async function saveMemberWaitlists(member: Member, input: { entries: Memb
 
   const remaining = await loadAllActiveEntriesForMember(member.id);
   const remainingByWaitlistId = new Map(remaining.map((entry) => [entry.waitlistId, entry]));
-  const overview = await listWaitlistsOverview();
-  const waitlistById = new Map(overview.waitlists.map((waitlist) => [waitlist.id, waitlist]));
   const ordered: ActiveEntryRow[] = [];
   for (const entry of requested) {
     const remainingEntry = remainingByWaitlistId.get(entry.waitlistId);
@@ -423,9 +382,8 @@ export async function saveMemberWaitlists(member: Member, input: { entries: Memb
     ordered.push(remainingEntry);
   }
 
-  const clamped = clampWaitlistPreferenceOrder(withRosterFlag(ordered, waitlistById));
   await persistPriorityRanks(
-    compactPriorityRanks(clamped.map((entry) => entry.id)),
+    compactPriorityRanks(ordered.map((entry) => entry.id)),
     member.id,
     'Member updated waitlist preference order.',
   );

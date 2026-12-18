@@ -16,12 +16,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { useMemberOptions } from '../contexts/MemberOptionsContext';
 import {
-  canReorderWaitlistPreferenceDrop,
-  clampWaitlistPreferenceOrder,
   formatAttachedLeagueNames,
   formatWaitlistQueuePosition,
-  insertWaitlistInPreferenceOrder,
-  ROSTERED_WAITLIST_ORDER_TOOLTIP,
   summarizeMemberWaitlistChanges,
 } from '../components/waitlists/memberWaitlistPriorityShared';
 import { WAITLIST_POSITION_HELP } from '../components/waitlists/waitlistQueueCopy';
@@ -196,7 +192,7 @@ export default function WaitlistsPage() {
         title="Waitlists"
         description={
           activeTab === 'mine'
-            ? 'Your waitlists, in preference order. Team waitlists stay above individual waitlists. Queue position is based on club tenure and can change until staff freeze the list.'
+            ? 'Your waitlists, in preference order. Queue position is based on club tenure and can change until staff freeze the list.'
             : 'Browse every league waitlist and see who is in line.'
         }
       />
@@ -388,8 +384,9 @@ function MyWaitlistsPanel({
   };
 
   const addDraftWaitlist = (waitlist: JoinableWaitlist, placements: WaitlistTeamMemberPlacement[]) => {
-    setDraftEntries((current) =>
-      insertWaitlistInPreferenceOrder(current, {
+    setDraftEntries((current) => [
+      ...current,
+      {
         entryId: -waitlist.waitlistId,
         waitlistId: waitlist.waitlistId,
         waitlistName: waitlist.name,
@@ -405,8 +402,8 @@ function MyWaitlistsPanel({
         teamMemberNames: placements.map((placement) => placement.memberName),
         isNew: true,
         teamRosterPlacements: placements,
-      }),
-    );
+      },
+    ]);
   };
 
   const confirmJoinModal = () => {
@@ -480,8 +477,7 @@ function MyWaitlistsPanel({
         left={
           editing ? (
             <p className="text-sm text-gray-600 dark:text-gray-400">
-              Drag to set preference order, most wanted first. {ROSTERED_WAITLIST_ORDER_TOOLTIP} Leave a waitlist or add
-              another, then save.
+              Drag to set preference order, most wanted first. Leave a waitlist or add another, then save.
             </p>
           ) : (
             <p className="text-sm text-gray-600 dark:text-gray-400">
@@ -524,16 +520,14 @@ function MyWaitlistsPanel({
               itemNoun="waitlist"
               getId={(entry) => entry.waitlistId}
               getItemLabel={(entry) => entry.waitlistName}
-              canDropOnItem={(active, over) => canReorderWaitlistPreferenceDrop(active, over)}
-              onReorder={(next) => setDraftEntries(clampWaitlistPreferenceOrder(next))}
+              onReorder={setDraftEntries}
               itemClassName="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900"
-              renderItem={({ item, index, dragHandle, isInvalidDropTarget }) => (
+              renderItem={({ item, index, dragHandle }) => (
                 <MemberWaitlistRow
                   entry={item}
                   index={index}
                   editing
                   dragHandle={dragHandle}
-                  isInvalidDropTarget={isInvalidDropTarget}
                   onLeave={() =>
                     setDraftEntries((current) => current.filter((entry) => entry.waitlistId !== item.waitlistId))
                   }
@@ -569,7 +563,7 @@ function MyWaitlistsPanel({
               helperText={
                 joinContextLoading
                   ? 'Checking whether you can join this waitlist…'
-                  : 'Team waitlists are added after your other team waitlists. Individual waitlists are added at the bottom. Drag them to the preference you want before you save.'
+                  : 'New waitlists are added at the bottom. Drag them to the preference you want before you save.'
               }
             >
               <ChoiceInput
@@ -656,14 +650,12 @@ function MemberWaitlistRow({
   index,
   editing,
   dragHandle,
-  isInvalidDropTarget = false,
   onLeave,
 }: {
   entry: DraftEntry;
   index: number;
   editing: boolean;
   dragHandle?: ReactNode;
-  isInvalidDropTarget?: boolean;
   onLeave?: () => void;
 }) {
   const leagues = formatAttachedLeagueNames(entry.attachedLeagues);
@@ -671,11 +663,7 @@ function MemberWaitlistRow({
   const teamNames = (entry.teamMemberNames ?? []).filter(Boolean);
 
   return (
-    <div
-      className={`flex flex-col gap-3 md:flex-row md:items-start md:justify-between${
-        isInvalidDropTarget ? ' pointer-events-none opacity-40 grayscale' : ''
-      }`}
-    >
+    <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
       <div className="flex min-w-0 flex-1 gap-3">
         {editing ? dragHandle : null}
         <div className="min-w-0">

@@ -1,19 +1,3 @@
-import {
-  canReorderWaitlistPreferenceDrop,
-  clampWaitlistPreferenceOrder,
-  insertWaitlistInPreferenceOrder,
-  isWaitlistPreferenceOrderClamped,
-  ROSTERED_WAITLIST_ORDER_TOOLTIP,
-} from '../../../../backend/src/registration/waitlistPreferenceOrder';
-
-export {
-  canReorderWaitlistPreferenceDrop,
-  clampWaitlistPreferenceOrder,
-  insertWaitlistInPreferenceOrder,
-  isWaitlistPreferenceOrderClamped,
-  ROSTERED_WAITLIST_ORDER_TOOLTIP,
-};
-
 export type MemberWaitlistChangeEntry = {
   waitlistId: number;
   waitlistName: string;

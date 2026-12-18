@@ -85,12 +85,10 @@ confirmation summary of the changes. Joining more than one waitlist in the same
 edit sends one confirmation email that lists all of them, including teammates
 who were added to those entries.
 
-Team (rostered) waitlist entries must stay above individual waitlists. This is
-the same split used for play-in leagues on the registration priority list:
-drag-and-drop cannot cross the boundary, and save clamps any mixed order while
-keeping relative order within each block. Anyone listed on a team roster can
-leave that waitlist; leaving removes the whole team entry and emails everyone
-on the roster. A person may appear on only one roster per waitlist.
+Members may order team (rostered) and individual waitlists in any preference
+order. Anyone listed on a team roster can leave that waitlist; leaving removes
+the whole team entry and emails everyone on the roster. A person may appear on
+only one roster per waitlist.
 
 ---
 

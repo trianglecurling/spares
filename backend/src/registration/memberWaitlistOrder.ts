@@ -1,7 +1,6 @@
 import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import { timestampToMillis } from './waitlistOfferPreference.js';
-import { clampWaitlistPreferenceOrder } from './waitlistPreferenceOrder.js';
 import { parseTeamRosterPlacements } from './waitlistTeamRoster.js';
 
 export type MemberWaitlistPrioritySortKey = {
@@ -23,40 +22,11 @@ export function sortMemberWaitlistPriorityEntries<T extends MemberWaitlistPriori
 }
 
 /**
- * The order a member sees on their own waitlists page: team waitlists first,
- * then by priority rank. The first entry is the member's #1 waitlist.
+ * The order a member sees on their own waitlists page: by priority rank,
+ * then join time. The first entry is the member's #1 waitlist.
  */
-export function orderMemberWaitlistPreference<T extends MemberWaitlistPrioritySortKey & { waitlistId: number }>(
-  entries: T[],
-  byotWaitlistIds: ReadonlySet<number>,
-): T[] {
-  const flagged = entries.map((entry) => ({
-    entry,
-    id: entry.id,
-    priorityRank: entry.priorityRank,
-    joinedAt: entry.joinedAt,
-    requiresByotRoster: byotWaitlistIds.has(entry.waitlistId),
-  }));
-  return clampWaitlistPreferenceOrder(sortMemberWaitlistPriorityEntries(flagged)).map((row) => row.entry);
-}
-
-/** Active waitlists attached to at least one bring-your-own-team league. */
-export async function loadByotWaitlistIds(waitlistIds: number[]): Promise<Set<number>> {
-  const ids = [...new Set(waitlistIds)];
-  if (ids.length === 0) return new Set();
-  const { db, schema } = getDrizzleDb();
-  const rows = await db
-    .select({ waitlistId: schema.leagues.waitlist_id })
-    .from(schema.leagues)
-    .innerJoin(schema.leagueWaitlists, eq(schema.leagues.waitlist_id, schema.leagueWaitlists.id))
-    .where(
-      and(
-        inArray(schema.leagues.waitlist_id, ids),
-        eq(schema.leagues.league_type, 'bring_your_own_team'),
-        eq(schema.leagueWaitlists.status, 'active'),
-      ),
-    );
-  return new Set(rows.map((row) => row.waitlistId).filter((id): id is number => id != null));
+export function orderMemberWaitlistPreference<T extends MemberWaitlistPrioritySortKey>(entries: T[]): T[] {
+  return sortMemberWaitlistPriorityEntries(entries);
 }
 
 /**
@@ -110,9 +80,8 @@ export async function loadTopWaitlistIdByMember(memberIds: number[]): Promise<Ma
     }
   }
 
-  const byotWaitlistIds = await loadByotWaitlistIds(rows.map((row) => row.waitlistId));
   for (const [memberId, list] of entriesByMember) {
-    const top = orderMemberWaitlistPreference(list, byotWaitlistIds)[0];
+    const top = orderMemberWaitlistPreference(list)[0];
     if (top) result.set(memberId, top.waitlistId);
   }
   return result;

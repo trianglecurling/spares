@@ -834,10 +834,6 @@ export default function LeaguePriorityStep({
     () => backupWaitlistOptions.some((option) => option.isExisting),
     [backupWaitlistOptions],
   );
-  const hasActiveByotWaitlist = useMemo(
-    () => backupWaitlistOptions.some((option) => option.isExisting && option.isByot),
-    [backupWaitlistOptions],
-  );
   const effectiveBackupWaitlistId = useMemo(() => {
     if (!hasTuesdaySelected || backupWaitlistOptions.length === 0) return null;
     const validIds = new Set(backupWaitlistOptions.map((option) => option.waitlistId));
@@ -1322,11 +1318,7 @@ export default function LeaguePriorityStep({
                 label="Tuesday League back-up waitlist"
                 htmlFor={backupWaitlistInputId}
                 tone="public"
-                helperText={
-                  hasActiveByotWaitlist
-                    ? 'Optional. Because you selected Tuesday Evening, we recommend choosing a waitlist for a back-up league in the event of relegation from the Tuesday League. Team waitlists stay prioritized ahead of individual waitlists.'
-                    : 'Optional. Because you selected Tuesday Evening, we recommend choosing a waitlist for a back-up league in the event of relegation from the Tuesday League.'
-                }
+                helperText="Optional. Because you selected Tuesday Evening, we recommend choosing a waitlist for a back-up league in the event of relegation from the Tuesday League."
                 helperPlacement="after-label"
               >
                 <ChoiceInput
@@ -1354,25 +1346,21 @@ export default function LeaguePriorityStep({
                         ]
                       : []),
                     ...backupWaitlistOptions.map((option) => {
-                      const blockedByByot = hasActiveByotWaitlist && !option.isByot;
                       const positionSuffix =
                         option.position != null && option.queueTotal != null
                           ? ` (#${option.position} of ${option.queueTotal})`
                           : '';
-                      const description = blockedByByot
-                        ? 'Team waitlists stay prioritized ahead of individual waitlists.'
-                        : option.isCurrentTop
-                          ? `Currently your #1 priority waitlist${positionSuffix}`
-                          : option.isExisting
-                            ? `Already on this waitlist${positionSuffix} · will move to #1 priority`
-                            : hasExistingWaitlists
-                              ? 'Join this waitlist at #1 priority (your other waitlists stay below it).'
-                              : 'Join this waitlist as your #1 priority.';
+                      const description = option.isCurrentTop
+                        ? `Currently your #1 priority waitlist${positionSuffix}`
+                        : option.isExisting
+                          ? `Already on this waitlist${positionSuffix} · will move to #1 priority`
+                          : hasExistingWaitlists
+                            ? 'Join this waitlist at #1 priority (your other waitlists stay below it).'
+                            : 'Join this waitlist as your #1 priority.';
                       return {
                         value: option.waitlistId,
                         label: option.leagueName,
                         description,
-                        disabled: blockedByByot,
                       };
                     }),
                   ]}

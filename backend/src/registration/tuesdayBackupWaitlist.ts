@@ -11,11 +11,9 @@ import type { LeaguePriorityEvaluation } from './leaguePriorityEvaluation.js';
 import { validateWaitlistEligibility } from './registrationEligibility.js';
 import { memberWaitlistExperienceEvaluation } from './memberWaitlistJoinService.js';
 import {
-  loadByotWaitlistIds,
   sortMemberWaitlistPriorityEntries,
   type MemberWaitlistPrioritySortKey,
 } from './memberWaitlistOrder.js';
-import { clampWaitlistPreferenceOrder } from './waitlistPreferenceOrder.js';
 import { getWaitlistQueuePosition, insertWaitlistAuditEvent } from './waitlistAudit.js';
 import { assignWaitlistJoinOrder, isLifetimeWaitlistMember } from './waitlistQueueService.js';
 import { waitlistEntryIncludesMember } from './waitlistMemberMembership.js';
@@ -30,24 +28,17 @@ export function hasTuesdayEveningSelected(
 
 /**
  * Places `targetWaitlistId` at #1 priority while preserving the relative order of
- * all other entries (and respecting team-above-individual clamping).
+ * all other entries.
  */
 export function promoteBackupWaitlistOrder<T extends MemberWaitlistPrioritySortKey & { waitlistId: number }>(
   entries: T[],
   targetWaitlistId: number,
-  byotWaitlistIds: ReadonlySet<number>,
 ): Array<{ id: number; waitlistId: number; priorityRank: number }> {
   const sorted = sortMemberWaitlistPriorityEntries(entries);
   const target = sorted.find((entry) => entry.waitlistId === targetWaitlistId);
   const rest = sorted.filter((entry) => entry.waitlistId !== targetWaitlistId);
   const reordered = target ? [target, ...rest] : sorted;
-  const clamped = clampWaitlistPreferenceOrder(
-    reordered.map((entry) => ({
-      ...entry,
-      requiresByotRoster: byotWaitlistIds.has(entry.waitlistId),
-    })),
-  );
-  return clamped.map((entry, index) => ({
+  return reordered.map((entry, index) => ({
     id: entry.id,
     waitlistId: entry.waitlistId,
     priorityRank: index + 1,
@@ -273,8 +264,7 @@ export async function persistTuesdayBackupWaitlist(input: {
   const allEntries = [...primaryEntries, ...teammateEntries];
   if (allEntries.length === 0) return;
 
-  const byotWaitlistIds = await loadByotWaitlistIds(allEntries.map((entry) => entry.waitlistId));
-  const updates = promoteBackupWaitlistOrder(allEntries, input.tuesdayBackupWaitlistId, byotWaitlistIds);
+  const updates = promoteBackupWaitlistOrder(allEntries, input.tuesdayBackupWaitlistId);
   const currentById = new Map(allEntries.map((entry) => [entry.id, entry]));
 
   for (const update of updates) {

@@ -1,10 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  canReorderWaitlistPreferenceDrop,
-  clampWaitlistPreferenceOrder,
-  insertWaitlistInPreferenceOrder,
-  summarizeMemberWaitlistChanges,
-} from './memberWaitlistPriorityShared';
+import { summarizeMemberWaitlistChanges } from './memberWaitlistPriorityShared';
 
 function entry(waitlistId: number, waitlistName: string, requiresByotRoster = false) {
   return { waitlistId, waitlistName, requiresByotRoster };
@@ -59,32 +54,5 @@ describe('summarizeMemberWaitlistChanges', () => {
     expect(summary.message).toContain('Your waitlist preference will be:');
     expect(summary.message).toContain('1. Tuesday');
     expect(summary.message).toContain('2. Monday');
-  });
-});
-
-describe('waitlist preference order', () => {
-  test('keeps team waitlists above individual waitlists', () => {
-    expect(
-      clampWaitlistPreferenceOrder([
-        entry(1, 'Monday', false),
-        entry(2, 'Doubles', true),
-      ]).map((row) => row.waitlistId),
-    ).toEqual([2, 1]);
-  });
-
-  test('blocks drag across the team / individual boundary', () => {
-    expect(canReorderWaitlistPreferenceDrop(entry(1, 'Doubles', true), entry(2, 'Monday', false))).toBe(
-      false,
-    );
-    expect(canReorderWaitlistPreferenceDrop(entry(1, 'Doubles', true), entry(2, 'Mixed', true))).toBe(true);
-  });
-
-  test('inserts a team waitlist after existing team waitlists', () => {
-    expect(
-      insertWaitlistInPreferenceOrder(
-        [entry(1, 'Doubles', true), entry(2, 'Monday', false)],
-        entry(3, 'Teams', true),
-      ).map((row) => row.waitlistId),
-    ).toEqual([1, 3, 2]);
   });
 });
