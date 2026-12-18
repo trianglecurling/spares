@@ -63,6 +63,8 @@ import {
   addPriorityAtTop,
   tuesdayBackupWaitlistOptions,
   initialTuesdayBackupWaitlistId,
+  isU3League,
+  U3_LEAGUE_REGISTRATION_NOTICE,
   MAX_SIMULTANEOUS_SABBATICALS,
   type LeaguePriorityInput,
   type LeaguePrioritySavePayload,
@@ -571,6 +573,9 @@ export default function LeaguePriorityStep({
       setPriorLeagueDecisions((current) => current.filter((entry) => entry.leagueId !== leagueId));
     }
     setValidationMessage(null);
+    if (!priorities.some((entry) => entry.leagueId === leagueId) && isU3League(league)) {
+      showAlert(U3_LEAGUE_REGISTRATION_NOTICE, 'warning', 'U3 League notice');
+    }
   };
 
   const returnFromSabbatical = (leagueId: number) => {

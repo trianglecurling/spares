@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { HiXMark } from 'react-icons/hi2';
 import Button from './Button';
@@ -19,6 +20,18 @@ export default function AlertDialog({
   variant = 'info',
 }: AlertDialogProps) {
   const modalRef = useFocusTrap(isOpen);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -58,6 +71,9 @@ export default function AlertDialog({
 
         <div
           ref={modalRef}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby={title ? 'alert-dialog-title' : undefined}
           className="relative bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl max-w-md w-full p-6"
         >
           <div className="flex items-start">
@@ -108,13 +124,17 @@ export default function AlertDialog({
 
             <div className="ml-4 flex-1">
               {title && (
-                <h3 className={`text-lg font-semibold mb-2 ${styles.titleColor}`}>{title}</h3>
+                <h3 id="alert-dialog-title" className={`text-lg font-semibold mb-2 ${styles.titleColor}`}>
+                  {title}
+                </h3>
               )}
               <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{message}</p>
             </div>
 
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close alert"
               className="ml-4 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
             >
               <HiXMark className="w-5 h-5" />
@@ -122,7 +142,7 @@ export default function AlertDialog({
           </div>
 
           <div className="mt-6 flex justify-end">
-            <Button onClick={onClose}>OK</Button>
+            <Button onClick={onClose}>Ok</Button>
           </div>
         </div>
       </div>

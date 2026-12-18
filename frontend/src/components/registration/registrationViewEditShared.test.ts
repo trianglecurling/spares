@@ -45,6 +45,8 @@ import {
   updatePriorityRoster,
   tuesdayBackupWaitlistOptions,
   initialTuesdayBackupWaitlistId,
+  isU3League,
+  U3_LEAGUE_REGISTRATION_NOTICE,
   type LeaguePriorityInput,
   type RegistrationLeagueCatalogPayload,
 } from './leaguePriorityShared';
@@ -1783,5 +1785,18 @@ describe('Tuesday Evening Backup League Waitlist helpers', () => {
       partnerMemberId: 2,
       partnerName: 'Sara Jones',
     });
+  });
+
+  test('detects U3 leagues for the Fall 2027 sabbatical notice', () => {
+    expect(isU3League({ name: 'U3 League' })).toBe(true);
+    expect(isU3League({ name: 'Sunday U3' })).toBe(true);
+    expect(isU3League({ name: 'Under 3 League' })).toBe(true);
+    expect(isU3League({ name: 'Under-3 League' })).toBe(true);
+    expect(isU3League({ name: 'Monday Open' })).toBe(false);
+    expect(isU3League({ name: '5 & Under' })).toBe(false);
+    expect(isU3League(null)).toBe(false);
+    expect(U3_LEAGUE_REGISTRATION_NOTICE).toBe(
+      'The U3 League is not planned to be offered in the Fall 2027 session. If you are leaving a different league to play in the U3 League, please consider taking a sabbatical if you might want to rejoin that league in the fall.',
+    );
   });
 });

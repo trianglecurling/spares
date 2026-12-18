@@ -1297,3 +1297,11 @@ export function rosterGuaranteeChipLabel(
   }
   return text;
 }
+
+export const U3_LEAGUE_REGISTRATION_NOTICE =
+  'The U3 League is not planned to be offered in the Fall 2027 session. If you are leaving a different league to play in the U3 League, please consider taking a sabbatical if you might want to rejoin that league in the fall.';
+
+export function isU3League(league: Pick<LeagueCatalogItem, 'name'> | null | undefined): boolean {
+  if (!league?.name) return false;
+  return /\bu3\b|\bunder[- ]3\b/i.test(league.name);
+}
