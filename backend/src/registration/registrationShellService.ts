@@ -27,7 +27,9 @@ import {
 } from '../utils/nameTag.js';
 import { formatMemberDisplayName, normalizePersonName } from '../utils/memberName.js';
 import { applyMemberGuardianUpdate } from '../services/memberGuardian.js';
+import { getCurrentDateStringAsync, getCurrentTimeAsync } from '../utils/time.js';
 import { assertNewRegistrationEmailAvailable } from './registrationEmailRecognition.js';
+import { timestampToMillis } from './waitlistOfferPreference.js';
 
 export const REQUIRED_REGISTRATION_POLICIES: Array<{
   type: PolicyAcceptanceKindSqlite;
@@ -308,6 +310,7 @@ export async function getScheduleRegistrationWindow(seasonId: number, sessionId:
   const [session] = await db.select().from(schema.curlingSessions).where(eq(schema.curlingSessions.id, sessionId)).limit(1);
   if (!season || !session) return null;
 
+  const now = await getCurrentTimeAsync();
   const [transition] = await db
     .select()
     .from(schema.registrationStateTransitions)
@@ -315,7 +318,7 @@ export async function getScheduleRegistrationWindow(seasonId: number, sessionId:
       and(
         eq(schema.registrationStateTransitions.season_id, seasonId),
         eq(schema.registrationStateTransitions.session_id, sessionId),
-        lte(schema.registrationStateTransitions.effective_at, new Date() as any)
+        lte(schema.registrationStateTransitions.effective_at, now as any)
       )
     )
     .orderBy(desc(schema.registrationStateTransitions.effective_at))
@@ -367,23 +370,163 @@ export async function getEffectiveRegistrationWindow(
   };
 }
 
-async function resolveDefaultRegistrationWindowIds(): Promise<{ seasonId: number; sessionId: number } | null> {
-  const { db, schema } = getDrizzleDb();
-  const [transition] = await db
-    .select()
-    .from(schema.registrationStateTransitions)
-    .orderBy(desc(schema.registrationStateTransitions.effective_at))
-    .limit(1);
-  if (transition) {
-    return { seasonId: transition.season_id, sessionId: transition.session_id };
-  }
-  const [session] = await db.select().from(schema.curlingSessions).orderBy(desc(schema.curlingSessions.start_date)).limit(1);
-  if (!session) return null;
-  return { seasonId: session.season_id, sessionId: session.id };
+export type DefaultRegistrationWindowSessionCandidate = {
+  id: number;
+  seasonId: number;
+  startDate: string | null;
+  endDate: string | null;
+};
+
+export type DefaultRegistrationWindowTransitionCandidate = {
+  seasonId: number;
+  sessionId: number;
+  state: 'closed' | 'priority' | 'open';
+  effectiveAtMs: number;
+};
+
+function compareSessionsAscending(
+  left: DefaultRegistrationWindowSessionCandidate,
+  right: DefaultRegistrationWindowSessionCandidate,
+): number {
+  const leftDate = left.startDate ?? '';
+  const rightDate = right.startDate ?? '';
+  if (leftDate !== rightDate) return leftDate < rightDate ? -1 : 1;
+  return left.id - right.id;
 }
 
-export async function getDefaultScheduleRegistrationWindow() {
-  const ids = await resolveDefaultRegistrationWindowIds();
+export function pickDefaultRegistrationWindowIds(input: {
+  sessions: DefaultRegistrationWindowSessionCandidate[];
+  transitions: DefaultRegistrationWindowTransitionCandidate[];
+  nowMs: number;
+  today: string;
+  preferUpcomingForEarlyAccess?: boolean;
+}): { seasonId: number; sessionId: number } | null {
+  const orderedSessions = [...input.sessions].sort(compareSessionsAscending);
+  if (orderedSessions.length === 0 && input.transitions.length === 0) return null;
+
+  const sortedTransitions = [...input.transitions].sort((left, right) => {
+    if (left.effectiveAtMs !== right.effectiveAtMs) return right.effectiveAtMs - left.effectiveAtMs;
+    return right.sessionId - left.sessionId;
+  });
+  const latestTransition = sortedTransitions[0] ?? null;
+
+  if (!input.preferUpcomingForEarlyAccess) {
+    if (latestTransition) {
+      return { seasonId: latestTransition.seasonId, sessionId: latestTransition.sessionId };
+    }
+    const latestSession = orderedSessions.at(-1);
+    return latestSession ? { seasonId: latestSession.seasonId, sessionId: latestSession.id } : null;
+  }
+
+  if (!latestTransition) {
+    const nextUpcoming =
+      orderedSessions.find((session) => session.startDate != null && session.startDate > input.today) ??
+      orderedSessions.at(-1);
+    return nextUpcoming ? { seasonId: nextUpcoming.seasonId, sessionId: nextUpcoming.id } : null;
+  }
+
+  const sessionTransitions = input.transitions.filter(
+    (transition) => transition.sessionId === latestTransition.sessionId,
+  );
+  const effectiveTransitions = sessionTransitions
+    .filter((transition) => transition.effectiveAtMs <= input.nowMs)
+    .sort((left, right) => left.effectiveAtMs - right.effectiveAtMs);
+  const currentState = effectiveTransitions.at(-1)?.state ?? 'closed';
+  const hasFutureOpenTransition = sessionTransitions.some(
+    (transition) =>
+      transition.effectiveAtMs > input.nowMs &&
+      (transition.state === 'priority' || transition.state === 'open'),
+  );
+  const alreadyOpenedAndClosed =
+    currentState === 'closed' &&
+    effectiveTransitions.some((transition) => transition.state === 'priority' || transition.state === 'open');
+  const latestSession = orderedSessions.find((session) => session.id === latestTransition.sessionId) ?? null;
+  const latestSessionAlreadyStarted =
+    latestSession?.startDate != null && latestSession.startDate <= input.today;
+
+  if (
+    currentState === 'closed' &&
+    !hasFutureOpenTransition &&
+    (alreadyOpenedAndClosed || latestSessionAlreadyStarted)
+  ) {
+    const laterSessions = orderedSessions.filter((session) => {
+      if (session.id === latestTransition.sessionId) return false;
+      if (latestSession?.startDate && session.startDate) {
+        return session.startDate > latestSession.startDate;
+      }
+      return session.startDate != null && session.startDate > input.today;
+    });
+    const nextUpcoming =
+      laterSessions.find((session) =>
+        session.endDate != null
+          ? session.endDate >= input.today
+          : session.startDate != null && session.startDate > input.today,
+      ) ?? laterSessions[0];
+    if (nextUpcoming) {
+      return { seasonId: nextUpcoming.seasonId, sessionId: nextUpcoming.id };
+    }
+  }
+
+  return { seasonId: latestTransition.seasonId, sessionId: latestTransition.sessionId };
+}
+
+async function resolveDefaultRegistrationWindowIds(options?: {
+  preferUpcomingForEarlyAccess?: boolean;
+}): Promise<{ seasonId: number; sessionId: number } | null> {
+  const { db, schema } = getDrizzleDb();
+  const [transitionRows, sessionRows, now, today] = await Promise.all([
+    db
+      .select({
+        seasonId: schema.registrationStateTransitions.season_id,
+        sessionId: schema.registrationStateTransitions.session_id,
+        state: schema.registrationStateTransitions.state,
+        effectiveAt: schema.registrationStateTransitions.effective_at,
+      })
+      .from(schema.registrationStateTransitions),
+    db
+      .select({
+        id: schema.curlingSessions.id,
+        seasonId: schema.curlingSessions.season_id,
+        startDate: schema.curlingSessions.start_date,
+        endDate: schema.curlingSessions.end_date,
+      })
+      .from(schema.curlingSessions),
+    getCurrentTimeAsync(),
+    getCurrentDateStringAsync(),
+  ]);
+
+  const transitions: DefaultRegistrationWindowTransitionCandidate[] = transitionRows.flatMap((row) => {
+    const effectiveAtMs = timestampToMillis(row.effectiveAt as Date | string);
+    if (effectiveAtMs == null) return [];
+    return [
+      {
+        seasonId: row.seasonId,
+        sessionId: row.sessionId,
+        state: row.state as 'closed' | 'priority' | 'open',
+        effectiveAtMs,
+      },
+    ];
+  });
+  const sessions: DefaultRegistrationWindowSessionCandidate[] = sessionRows.map((row) => ({
+    id: row.id,
+    seasonId: row.seasonId,
+    startDate: normalizeDate(row.startDate),
+    endDate: normalizeDate(row.endDate),
+  }));
+
+  return pickDefaultRegistrationWindowIds({
+    sessions,
+    transitions,
+    nowMs: now.getTime(),
+    today,
+    preferUpcomingForEarlyAccess: options?.preferUpcomingForEarlyAccess,
+  });
+}
+
+export async function getDefaultScheduleRegistrationWindow(options?: {
+  preferUpcomingForEarlyAccess?: boolean;
+}) {
+  const ids = await resolveDefaultRegistrationWindowIds(options);
   if (!ids) return null;
   return getScheduleRegistrationWindow(ids.seasonId, ids.sessionId);
 }
@@ -402,9 +545,15 @@ export async function getDefaultRegistrationWindow(options?: {
       specialLinkId: specialLink.id,
     });
   }
-  const ids = await resolveDefaultRegistrationWindowIds();
+  const { isEarlyAccessUnlockedInRequest, isRegistrationEarlyAccessActive } = await import('./registrationEarlyAccess.js');
+  const earlyAccessUnlocked = options?.earlyAccessUnlocked ?? isEarlyAccessUnlockedInRequest();
+  const preferUpcomingForEarlyAccess = earlyAccessUnlocked && (await isRegistrationEarlyAccessActive());
+  const ids = await resolveDefaultRegistrationWindowIds({ preferUpcomingForEarlyAccess });
   if (!ids) return null;
-  return getEffectiveRegistrationWindow(ids.seasonId, ids.sessionId, options);
+  return getEffectiveRegistrationWindow(ids.seasonId, ids.sessionId, {
+    ...options,
+    earlyAccessUnlocked,
+  });
 }
 
 export async function assertRegistrationOpen(
@@ -419,17 +568,23 @@ export async function assertRegistrationOpen(
   }
 }
 
-export async function findActiveRegistrationForSubmitter(submittedByMemberId: number): Promise<RegistrationShellRow | null> {
+export async function findActiveRegistrationForSubmitter(
+  submittedByMemberId: number,
+  windowScope?: { seasonId: number; sessionId: number },
+): Promise<RegistrationShellRow | null> {
   const { db, schema } = getDrizzleDb();
+  const conditions = [
+    eq(schema.curlingRegistrations.submitted_by_member_id, submittedByMemberId),
+    inArray(schema.curlingRegistrations.status, [...DRAFT_REGISTRATION_STATUSES]),
+  ];
+  if (windowScope) {
+    conditions.push(eq(schema.curlingRegistrations.season_id, windowScope.seasonId));
+    conditions.push(eq(schema.curlingRegistrations.session_id, windowScope.sessionId));
+  }
   const rows = await db
     .select()
     .from(schema.curlingRegistrations)
-    .where(
-      and(
-        eq(schema.curlingRegistrations.submitted_by_member_id, submittedByMemberId),
-        inArray(schema.curlingRegistrations.status, [...DRAFT_REGISTRATION_STATUSES]),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(desc(schema.curlingRegistrations.updated_at));
   for (const row of rows) {
     const mapped = mapRegistration(row);
@@ -572,7 +727,10 @@ export async function createDraft(input: {
     earlyAccessUnlocked: input.earlyAccessUnlocked,
     specialLinkId,
   });
-  const existing = await findActiveRegistrationForSubmitter(input.submittedByMemberId);
+  const existing = await findActiveRegistrationForSubmitter(input.submittedByMemberId, {
+    seasonId: input.seasonId,
+    sessionId: input.sessionId,
+  });
   if (existing && specialLinkId != null && existing.special_link_id === specialLinkId) {
     return existing;
   }

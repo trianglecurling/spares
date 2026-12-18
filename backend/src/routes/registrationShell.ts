@@ -412,9 +412,12 @@ export async function publicRegistrationShellRoutes(fastify: FastifyInstance) {
     },
     async (_request, reply) => {
       try {
-        const scheduleWindow = await getDefaultScheduleRegistrationWindow();
+        const earlyAccessActive = await isRegistrationEarlyAccessActive();
+        const scheduleWindow = await getDefaultScheduleRegistrationWindow({
+          preferUpcomingForEarlyAccess: earlyAccessActive,
+        });
         const registrationState = scheduleWindow?.state ?? 'closed';
-        const available = (await isRegistrationEarlyAccessActive()) && registrationState === 'closed';
+        const available = earlyAccessActive && registrationState === 'closed';
         return {
           available,
           registrationState,
@@ -661,9 +664,14 @@ export async function protectedRegistrationShellRoutes(fastify: FastifyInstance)
     },
   }, async (request) => {
     const member = (request as AuthenticatedRequest).member;
-    const window = await getDefaultRegistrationWindow();
+    const window = await getDefaultRegistrationWindow({
+      earlyAccessUnlocked: isEarlyAccessUnlockedInRequest(request),
+    });
     const [row, completedSelf] = await Promise.all([
-      findActiveRegistrationForSubmitter(member.id),
+      findActiveRegistrationForSubmitter(
+        member.id,
+        window ? { seasonId: window.season.id, sessionId: window.session.id } : undefined,
+      ),
       window
         ? findCompletedSelfRegistrationForWindow(member.id, window.season.id, window.session.id)
         : Promise.resolve(null),
