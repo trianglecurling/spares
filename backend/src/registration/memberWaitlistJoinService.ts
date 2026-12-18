@@ -516,7 +516,13 @@ export async function getMemberWaitlistJoinContext(member: Member, waitlistId: n
   const waitlistEligibility = validateWaitlistEligibility(context, league);
   const experienceEvaluation = memberWaitlistExperienceEvaluation(context, league);
   const rosteredInLeague =
-    (await loadMembersRosteredForWaitlist({ waitlistId, memberIds: [member.id] })).size > 0;
+    (
+      await loadMembersRosteredForWaitlist({
+        waitlistId,
+        memberIds: [member.id],
+        sessionId: usesRegistration ? sessionId : undefined,
+      })
+    ).size > 0;
   const blockingErrors = uniqueMessages([
     ...(rosteredInLeague ? [`You are already on the roster for ${league.name}.`] : []),
     ...waitlistEligibility.blockingErrors

@@ -84,6 +84,7 @@ export async function assertMembersAvailableForWaitlist(input: {
   waitlistId: number;
   memberIds: number[];
   excludeEntryId?: number | null;
+  sessionId?: number | null;
 }): Promise<void> {
   const { db, schema } = getDrizzleDb();
   const uniqueMemberIds = [...new Set(input.memberIds)];
@@ -92,6 +93,7 @@ export async function assertMembersAvailableForWaitlist(input: {
   const rosteredMemberIds = await loadMembersRosteredForWaitlist({
     waitlistId: input.waitlistId,
     memberIds: uniqueMemberIds,
+    sessionId: input.sessionId,
   });
   if (rosteredMemberIds.size > 0) {
     throw new WaitlistStaffValidationError({

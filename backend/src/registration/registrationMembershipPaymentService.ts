@@ -2049,6 +2049,7 @@ async function persistRegistrationWaitlists(input: {
       executor: input.tx,
       waitlistId: league.waitlistId,
       memberIds: [input.curlerMemberId],
+      sessionId: league.sessionId,
     });
     if (rosteredInLeague.size > 0) continue;
 

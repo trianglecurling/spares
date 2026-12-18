@@ -9,32 +9,37 @@ type ExclusionExecutor = Pick<ReturnType<typeof getDrizzleDb>['db'], 'select' | 
 
 /**
  * Members holding a permanent spot in a league attached to this waitlist, in a
- * session that has not ended. Their return is guaranteed, so they cannot also
- * wait for the league. A temporary sabbatical-fill spot does not count.
+ * session that has not ended. When `sessionId` is provided, restricts the check
+ * to that specific session so an unended prior session's roster does not block
+ * registration or waitlist actions for the next session. A temporary
+ * sabbatical-fill spot does not count.
  */
 export async function loadMembersRosteredForWaitlist(input: {
   executor?: Pick<ExclusionExecutor, 'select'>;
   waitlistId: number;
   memberIds: number[];
+  sessionId?: number | null;
 }): Promise<Set<number>> {
   const memberIds = [...new Set(input.memberIds)];
   if (memberIds.length === 0) return new Set();
   const { db, schema } = getDrizzleDb();
   const executor = input.executor ?? db;
   const today = dateColumnBindValue(await getCurrentDateStringAsync());
+  const conditions = [
+    eq(schema.leagues.waitlist_id, input.waitlistId),
+    inArray(schema.leagueRoster.member_id, memberIds),
+    eq(schema.leagueRoster.is_temporary_sabbatical_fill, 0),
+    gte(schema.curlingSessions.end_date, today as never),
+  ];
+  if (input.sessionId != null) {
+    conditions.push(eq(schema.leagues.session_id, input.sessionId));
+  }
   const rows = await executor
     .select({ memberId: schema.leagueRoster.member_id })
     .from(schema.leagueRoster)
     .innerJoin(schema.leagues, eq(schema.leagueRoster.league_id, schema.leagues.id))
     .innerJoin(schema.curlingSessions, eq(schema.leagues.session_id, schema.curlingSessions.id))
-    .where(
-      and(
-        eq(schema.leagues.waitlist_id, input.waitlistId),
-        inArray(schema.leagueRoster.member_id, memberIds),
-        eq(schema.leagueRoster.is_temporary_sabbatical_fill, 0),
-        gte(schema.curlingSessions.end_date, today as never),
-      ),
-    );
+    .where(and(...conditions));
   return new Set(rows.map((row) => row.memberId));
 }
 
@@ -54,7 +59,7 @@ export async function removeWaitlistEntriesForRosteredMembers(input: {
   const { db, schema } = getDrizzleDb();
   const executor = input.executor ?? db;
   const [league] = await executor
-    .select({ waitlistId: schema.leagues.waitlist_id })
+    .select({ waitlistId: schema.leagues.waitlist_id, sessionId: schema.leagues.session_id })
     .from(schema.leagues)
     .where(eq(schema.leagues.id, input.leagueId))
     .limit(1);
@@ -65,6 +70,7 @@ export async function removeWaitlistEntriesForRosteredMembers(input: {
     executor,
     waitlistId,
     memberIds: input.memberIds,
+    sessionId: league.sessionId,
   });
   if (rosteredMemberIds.size === 0) return [];
 

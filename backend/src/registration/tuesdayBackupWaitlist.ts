@@ -94,6 +94,7 @@ export async function validateTuesdayBackupWaitlistSelection(input: {
     const rostered = await loadMembersRosteredForWaitlist({
       waitlistId: input.tuesdayBackupWaitlistId,
       memberIds: [input.curlerMemberId],
+      sessionId: input.context.session.id,
     });
     if (rostered.size > 0) {
       return `You are already on the roster for ${targetLeague.name}.`;
@@ -163,6 +164,7 @@ export async function persistTuesdayBackupWaitlist(input: {
     executor: input.tx,
     waitlistId: input.tuesdayBackupWaitlistId,
     memberIds: [input.curlerMemberId],
+    sessionId: input.context.session.id,
   });
   if (rostered.size > 0) return;
 

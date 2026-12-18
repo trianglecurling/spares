@@ -1813,7 +1813,11 @@ export async function addWaitlistEntry(input: {
     roster.teamRosterPlacements != null
       ? parseTeamRosterPlacements(roster.teamRosterPlacements).map((placement) => placement.memberId)
       : [input.memberId];
-  await assertMembersAvailableForWaitlist({ waitlistId, memberIds: rosterMemberIds });
+  await assertMembersAvailableForWaitlist({
+    waitlistId,
+    memberIds: rosterMemberIds,
+    sessionId: league.session_id,
+  });
   const registrationId = await getLatestRegistrationForMember(input.memberId, league.session_id);
   const priority = await waitlistPrioritySnapshot(input.memberId, input.leagueId, registrationId);
   const [entry] = await db
@@ -1970,6 +1974,7 @@ export async function updateWaitlistEntry(input: {
     waitlistId: entry.waitlist_id,
     memberIds: rosterMemberIds,
     excludeEntryId: entry.id,
+    sessionId: league.session_id,
   });
   const values = {
     team_roster_text: roster.teamRosterText,
