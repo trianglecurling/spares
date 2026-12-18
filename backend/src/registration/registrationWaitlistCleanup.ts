@@ -18,6 +18,8 @@ export async function removeOrphanedRegistrationWaitlistEntries(input: {
   actorMemberId: number;
   /** Leagues that should keep an active waitlist entry. */
   waitlistedLeagueIds: Iterable<number>;
+  /** Waitlists that should be kept active even if not on the priority list (e.g. Tuesday backup waitlist). */
+  keepWaitlistIds?: Iterable<number>;
   /** Leagues currently on the registrant's priority list. */
   priorityLeagueIds?: Iterable<number>;
   tx?: WaitlistCleanupExecutor;
@@ -25,6 +27,7 @@ export async function removeOrphanedRegistrationWaitlistEntries(input: {
   const { db, schema } = getDrizzleDb();
   const executor = input.tx ?? db;
   const keepLeagueIds = new Set(input.waitlistedLeagueIds);
+  const keepWaitlistIds = new Set(input.keepWaitlistIds ?? []);
   const priorityLeagueIds = input.priorityLeagueIds != null ? new Set(input.priorityLeagueIds) : null;
 
   const entries = await executor
@@ -39,6 +42,7 @@ export async function removeOrphanedRegistrationWaitlistEntries(input: {
     );
 
   for (const entry of entries) {
+    if (keepWaitlistIds.has(entry.waitlist_id)) continue;
     const [league] = await executor
       .select({ id: schema.leagues.id, name: schema.leagues.name })
       .from(schema.leagues)

@@ -186,8 +186,8 @@ export function assertValidLeagueRegistrationSettings(input: LeagueRegistrationS
     details.lastDayOfPlay = 'Last day of play must be on or after first day of play.';
   }
   if (input.leagueType === 'bring_your_own_team') {
-    if (input.allowsSabbatical) {
-      details.allowsSabbatical = 'Bring-your-own-team leagues cannot use sabbaticals.';
+    if (input.allowsSabbatical && input.format !== 'doubles') {
+      details.allowsSabbatical = 'Only standard and doubles leagues can use sabbaticals.';
     }
     if (input.capacityType !== 'team') {
       details.capacityType = 'Bring-your-own-team leagues must use team capacity.';

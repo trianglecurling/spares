@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import type { CurlingRegistrationStatusSqlite } from '../db/drizzle-schema.js';
 import { sendRegistrationCancelledByMemberEmail } from './registrationEmailService.js';
@@ -350,7 +350,10 @@ async function cancelMemberRegistrationCore(input: {
         })
         .where(
           and(
-            eq(schema.curlingLeagueSabbaticals.member_id, registration.curler_member_id),
+            or(
+              eq(schema.curlingLeagueSabbaticals.member_id, registration.curler_member_id),
+              eq(schema.curlingLeagueSabbaticals.partner_member_id, registration.curler_member_id),
+            ),
             eq(schema.curlingLeagueSabbaticals.source_registration_id, input.registrationId),
             eq(schema.curlingLeagueSabbaticals.status, 'active'),
           ),

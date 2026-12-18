@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { getDatabaseConfig } from '../db/config.js';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import { canActorImpersonateTarget } from '../services/accountAccess.js';
@@ -21,10 +21,16 @@ import { buildRegistrationContextForDraft, triggerDeferredRegistrationPayment } 
 import { sendRegistrationEmailForDashboard, type RegistrationEmailPayload, type RegistrationMessageType } from './registrationEmailService.js';
 import { leagueAllowsWaitlist, resolvePlacementLeagueForWaitlist } from './waitlistEntityService.js';
 import {
+  WAITLIST_AUDIT_EVENT_TYPES,
+  WAITLIST_AUDIT_PREVIEW_LIMIT,
   getWaitlistQueuePosition,
   insertWaitlistAuditEvent,
+  isWaitlistAuditEventTypeId,
   recordAndDeleteWaitlistEntry,
   serializeWaitlistAuditEvent,
+  waitlistAuditActionsForEventType,
+  waitlistAuditEventScope,
+  waitlistAuditEventTypeForAction,
   waitlistMemberDisplayName,
 } from './waitlistAudit.js';
 import { rollWaitlistForward } from './waitlistRolloverService.js';
@@ -610,26 +616,18 @@ export async function getLeagueWaitlistManager(leagueId: number) {
     offersByEntry.set(offer.waitlist_entry_id, list);
   }
 
+  const auditScope = waitlistAuditEventScope(waitlistId);
   const auditRows = await db
     .select()
     .from(schema.waitlistAuditEvents)
-    .where(
-      or(
-        inArray(
-          schema.waitlistAuditEvents.league_id,
-          db.select({ id: schema.leagues.id }).from(schema.leagues).where(eq(schema.leagues.waitlist_id, waitlistId)),
-        ),
-        inArray(
-          schema.waitlistAuditEvents.waitlist_entry_id,
-          db
-            .select({ id: schema.waitlistEntries.id })
-            .from(schema.waitlistEntries)
-            .where(eq(schema.waitlistEntries.waitlist_id, waitlistId)),
-        ),
-      ),
-    )
+    .where(auditScope)
     .orderBy(desc(schema.waitlistAuditEvents.created_at), desc(schema.waitlistAuditEvents.id))
-    .limit(100);
+    .limit(WAITLIST_AUDIT_PREVIEW_LIMIT);
+  const [auditCountRow] = await db
+    .select({ value: count() })
+    .from(schema.waitlistAuditEvents)
+    .where(auditScope);
+  const auditEventTotal = Number(auditCountRow?.value ?? 0);
 
   const earmarkedDemand = await loadEarmarkedRegistrationDemandByLeagueId([leagueId]);
   const vacancies = calculateWaitlistVacancies({
@@ -709,6 +707,7 @@ export async function getLeagueWaitlistManager(leagueId: number) {
     }),
     ),
     auditEvents: auditRows.map((row) => serializeWaitlistAuditEvent(row)),
+    auditEventTotal,
     frozenEntryCount: rendered.frozenEntryCount,
   };
 }
@@ -942,6 +941,61 @@ export async function getWaitlistManagerById(input: {
     waitlistEntries: manager.waitlistEntries,
     frozenEntryCount: manager.frozenEntryCount,
     auditEvents: manager.auditEvents,
+    auditEventTotal: manager.auditEventTotal,
+  };
+}
+
+export async function listWaitlistAuditHistory(input: {
+  waitlistId: number;
+  page?: number;
+  pageSize?: number;
+  eventType?: string | null;
+  order?: 'asc' | 'desc';
+}) {
+  const waitlist = await loadWaitlistOrThrow(input.waitlistId);
+  const requestedType = input.eventType?.trim() || null;
+  if (requestedType && !isWaitlistAuditEventTypeId(requestedType)) {
+    throw new WaitlistStaffValidationError({ type: 'Unknown event type.' });
+  }
+  const eventType = requestedType && isWaitlistAuditEventTypeId(requestedType) ? requestedType : null;
+
+  const { db, schema } = getDrizzleDb();
+  const scope = waitlistAuditEventScope(input.waitlistId);
+  const actions = eventType ? waitlistAuditActionsForEventType(eventType) : null;
+  const where =
+    actions && actions.length > 0 ? and(scope, inArray(schema.waitlistAuditEvents.action, actions)) : scope;
+  const pageSize = Math.min(Math.max(input.pageSize ?? 25, 1), 100);
+  const requestedPage = Math.max(input.page ?? 1, 1);
+  const order = input.order === 'asc' ? 'asc' : 'desc';
+  const orderBy =
+    order === 'asc'
+      ? [asc(schema.waitlistAuditEvents.created_at), asc(schema.waitlistAuditEvents.id)]
+      : [desc(schema.waitlistAuditEvents.created_at), desc(schema.waitlistAuditEvents.id)];
+
+  const [countRow] = await db.select({ value: count() }).from(schema.waitlistAuditEvents).where(where);
+  const total = Number(countRow?.value ?? 0);
+  const rows = await db
+    .select()
+    .from(schema.waitlistAuditEvents)
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(pageSize)
+    .offset((requestedPage - 1) * pageSize);
+
+  return {
+    waitlist: { id: waitlist.id, name: waitlist.name },
+    items: rows.map((row) => {
+      const eventTypeForRow = waitlistAuditEventTypeForAction(row.action);
+      return {
+        ...serializeWaitlistAuditEvent(row),
+        eventType: eventTypeForRow.id,
+        eventTypeLabel: eventTypeForRow.label,
+      };
+    }),
+    total,
+    page: requestedPage,
+    pageSize,
+    eventTypes: WAITLIST_AUDIT_EVENT_TYPES.map((type) => ({ id: type.id, label: type.label })),
   };
 }
 

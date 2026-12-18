@@ -1,9 +1,5 @@
-import {
-  guaranteeChipClassName,
-  rosterGuaranteeChipLabel,
-  shouldShowGuaranteeChip,
-  type LeaguePriorityGuaranteeLabel,
-} from '../../components/registration/leaguePriorityShared';
+import { GuaranteeChip } from '../../components/registration/GuaranteeChip';
+import { type LeaguePriorityGuaranteeLabel } from '../../components/registration/leaguePriorityShared';
 
 type RosterGuaranteeChipLeague = {
   isPlayInBased?: boolean;
@@ -20,10 +16,11 @@ export function RosterGuaranteeChip({
   priorityRank?: number | null;
   league?: RosterGuaranteeChipLeague | null;
 }) {
-  if (!shouldShowGuaranteeChip(guaranteeLabel)) return null;
   return (
-    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${guaranteeChipClassName(guaranteeLabel)}`}>
-      {rosterGuaranteeChipLabel(guaranteeLabel, priorityRank, league ?? undefined)}
-    </span>
+    <GuaranteeChip
+      label={guaranteeLabel}
+      priorityRank={priorityRank ?? null}
+      league={league}
+    />
   );
 }

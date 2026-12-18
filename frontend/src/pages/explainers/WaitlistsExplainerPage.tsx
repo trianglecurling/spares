@@ -10,27 +10,26 @@ const faqItems: Array<{ question: string; answer: string; accent: string }> = [
     accent: 'border-t-sky-400 bg-gradient-to-b from-sky-50/80 to-white',
   },
   {
-    question: 'What if I ignore an offer email?',
+    question: 'What if a spot opens in a league I did not list during registration?',
     answer:
-      'If you do not accept by the response deadline in the offer, it is treated as declined. Staff will move on to other waitlist entries. Declines still follow the normal first/second decline rules.',
+      'Waitlist offers are resolved automatically from your current session registration priority list. If a league is not on your priority list (or you did not register for the session), the offer is automatically declined under the normal first/second decline rules.',
     accent: 'border-t-teal-500 bg-gradient-to-b from-teal-50/80 to-white',
   },
   {
-    question: 'What if I am offered a league I ranked below one I already hold?',
+    question: 'What if a spot opens in a league ranked above or below one I already hold?',
     answer:
-      'You are only offered leagues while you hold fewer than the number of leagues you asked to play. If accepting an offer would put you over that number, your lowest-priority league is released to make room.',
+      'We respect your priority order and desired league count. If you already hold the number of leagues you asked for, a lower-ranked league will not replace a higher-ranked one. If a higher-ranked league opens up, your lowest-priority held league is released to make room (or converted to a fallback sabbatical if you move up into a temporary sabbatical-fill spot from a guaranteed return).',
     accent: 'border-t-cyan-500 bg-gradient-to-b from-cyan-50/70 to-white',
   },
 ];
 
 const alsoKnowItems: string[] = [
-  'Queue order is based on club tenure, with years at another club as a tiebreaker. After staff freeze a waitlist, people already in line keep their places and new joiners line up behind them by tenure. Waitlists are frozen immediately after the priority registration period ends for any session. Your position can change until that freeze.',
   'You may leave a waitlist at any time, but you lose your position; re-joining places you with other unfrozen entries by club tenure, with a fresh decline count. Anyone on a team waitlist roster can remove the whole team entry; everyone on the roster is emailed.',
   'If you are on more than one waitlist, keep them in preference order on the Waitlists page so we can fill your top choices first. Team waitlists must stay above individual waitlists.',
   'Permanent spots are offered before temporary sabbatical-fill spots.',
-  'Joining a waitlist defers payment until placement is known.',
-  'Not available for the Tuesday competitive league, which uses a play-in system.',
-  'Waitlists for doubles leagues are team-based. You must join the waitlist as a pair.'
+  'During registration, pending waitlist selections defer payment until placement is settled (when placement can affect your total). Joining a waitlist from the Waitlists page has no upfront fee.',
+  'Not available for the Tuesday competitive league, which uses a play-in system (though Tuesday Evening players receive decline immunity on their #1 priority waitlist).',
+  'Waitlists for doubles leagues are team-based. You must join the waitlist as a pair.',
 ];
 
 export default function WaitlistsExplainerPage() {
@@ -71,10 +70,17 @@ export default function WaitlistsExplainerPage() {
                   most wanted first.
                 </li>
                 <li>
-                  Any league on your list that is not guaranteed to you becomes a waitlist entry carrying its place in
-                  your order.
+                  During priority registration, waitlist-eligible leagues ranked <em>above</em> your second guaranteed
+                  return league automatically create waitlist entries carrying their place in your order. Third league
+                  requests and open-registration selections do not automatically join waitlists.
                 </li>
-                <li>You can also join and reorder waitlists later from the Waitlists page in your account.</li>
+                <li>
+                  You can also join and reorder waitlists at any time from the{' '}
+                  <Link to="/waitlists" className="font-semibold text-teal-800 underline hover:text-teal-950">
+                    Waitlists
+                  </Link>{' '}
+                  page in your account.
+                </li>
               </ol>
               <p className="pt-1">
                 <Link
@@ -118,16 +124,36 @@ export default function WaitlistsExplainerPage() {
             </div>
           </article>
 
-          <article className="relative overflow-hidden rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50 via-white to-cyan-50 p-5 shadow-sm sm:p-6 lg:col-span-2">
+          <article className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/70 via-white to-sky-50/70 p-5 shadow-sm sm:p-6">
+            <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-indigo-500 to-sky-400" aria-hidden />
+            <div className="space-y-3 pl-2">
+              <h2 className="public-subheading text-indigo-950">Frozen vs. unfrozen order</h2>
+              <div className="space-y-2 text-sm text-gray-700 sm:text-base">
+                <p>
+                  <span className="font-semibold text-indigo-950">Unfrozen:</span> Entries are ordered dynamically by
+                  club tenure, with years at another club as a tiebreaker (team waitlists use combined club tenure and
+                  combined total curling experience). Your position can move as other members join or leave.
+                </p>
+                <p>
+                  <span className="font-semibold text-indigo-950">Frozen:</span> After priority registration closes for
+                  a session, staff freeze the waitlist. Everyone already in line keeps their locked place, and anyone
+                  who joins later lines up in the unfrozen section behind the frozen rows.
+                </p>
+              </div>
+            </div>
+          </article>
+
+          <article className="relative overflow-hidden rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50 via-white to-cyan-50 p-5 shadow-sm sm:p-6">
             <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-sky-500 to-cyan-300" aria-hidden />
             <div className="space-y-2 pl-2">
               <h2 className="public-subheading text-sky-950">Declines and your position</h2>
               <p className="text-sm text-sky-950/90 sm:text-base">
-                Each offer includes a <span className="font-semibold text-sky-900">response deadline</span>. If you do
-                not accept by then, the offer is treated as declined. Your{' '}
-                <span className="font-semibold text-sky-900">first decline</span> keeps your waitlist position; a{' '}
-                <span className="font-semibold text-sky-900">second decline</span> moves you to the bottom. Declining a
-                temporary spot counts the same as declining a permanent one.
+                When your turn comes up, offers are resolved automatically from your current session registration
+                priority list: leagues on your list are accepted (up to your desired league count), while leagues not on
+                your list are declined. Your <span className="font-semibold text-sky-900">first decline</span> keeps
+                your waitlist position; a <span className="font-semibold text-sky-900">second decline</span> moves you
+                to the bottom of the waitlist. Declining a temporary sabbatical-fill spot counts the same as declining a
+                permanent one. Tuesday Evening players have decline immunity on their #1 priority waitlist.
               </p>
             </div>
           </article>

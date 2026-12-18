@@ -17,12 +17,8 @@ import {
   type RegistrationPlayInEntrySummary,
   type SubmitRegistrationEditsResult,
 } from '../../components/registration/registrationViewEditShared';
-import {
-  guaranteeChipClassName,
-  guaranteeChipLabel,
-  shouldShowGuaranteeChip,
-  type LeaguePriorityGuaranteeLabel,
-} from '../../components/registration/leaguePriorityShared';
+import { GuaranteeChip } from '../../components/registration/GuaranteeChip';
+import { type LeaguePriorityGuaranteeLabel } from '../../components/registration/leaguePriorityShared';
 import RegistrationCollectedDetails from '../../components/registration/RegistrationCollectedDetails';
 import ReviewFinancialAssistanceModal from '../../components/registration/ReviewFinancialAssistanceModal';
 import { canReviewFinancialAssistance } from '../../components/registration/financialAssistanceReviewShared';
@@ -906,17 +902,10 @@ export default function AdminRegistrationDetail() {
                       <p className="font-medium">
                         {priority.priorityRank}. {priority.leagueName}
                       </p>
-                      {shouldShowGuaranteeChip(priority.guaranteeLabel) ? (
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${guaranteeChipClassName(
-                            priority.guaranteeLabel,
-                          )}`}
-                        >
-                          {guaranteeChipLabel(priority.guaranteeLabel, {
-                            isPlayInBased: priority.isPlayInBased === true,
-                          })}
-                        </span>
-                      ) : null}
+                      <GuaranteeChip
+                        label={priority.guaranteeLabel}
+                        league={{ isPlayInBased: priority.isPlayInBased === true }}
+                      />
                     </div>
                     {waitlistEntry ? (
                       <p className="text-sm text-gray-600 dark:text-gray-300">
@@ -931,11 +920,6 @@ export default function AdminRegistrationDetail() {
                     ) : priority.teamRosterDisplay ? (
                       <p className="text-sm text-gray-600 dark:text-gray-300">
                         Team roster: {priority.teamRosterDisplay}
-                      </p>
-                    ) : null}
-                    {playInSummary && !playInSummary.guaranteed ? (
-                      <p className="text-sm text-gray-600 dark:text-gray-300">
-                        Play-in league. Entry is not yet won.
                       </p>
                     ) : null}
                   </div>

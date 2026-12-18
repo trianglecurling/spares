@@ -258,7 +258,8 @@ function placeDoublesReturns(
         noteIcePrivilegesBlock(result, snapshot, registration, league);
         continue;
       }
-      if (priority.rank > 2) {
+      const quotaRank = quotaRankForLeague(registration, leagues, league.id);
+      if (!league.exemptFromReturnQuota && quotaRank > 2) {
         result.notes.push({
           code: 'doubles_rank_too_low',
           leagueId: league.id,
@@ -306,7 +307,8 @@ function placeDoublesReturns(
         noteIcePrivilegesBlock(result, snapshot, partnerReg, league);
         continue;
       }
-      if (partnerPriority.rank > 2) {
+      const partnerQuotaRank = quotaRankForLeague(partnerReg, leagues, league.id);
+      if (!league.exemptFromReturnQuota && partnerQuotaRank > 2) {
         result.notes.push({
           code: 'doubles_partner_rank_too_low',
           leagueId: league.id,
@@ -321,6 +323,18 @@ function placeDoublesReturns(
           leagueId: league.id,
           memberId: registration.memberId,
           detail: `Partner ${memberLabel(snapshot, partnerId)} does not list this member on their ${league.name} team.`,
+        });
+        continue;
+      }
+      if (
+        memberHasSabbatical(snapshot, registration.memberId, league.id) ||
+        memberHasSabbatical(snapshot, partnerId, league.id)
+      ) {
+        result.notes.push({
+          code: 'returner_on_sabbatical',
+          leagueId: league.id,
+          memberId: registration.memberId,
+          detail: `Doubles pair includes a member with an active sabbatical on ${league.name}; new doubles team is not a guaranteed return.`,
         });
         continue;
       }
@@ -375,13 +389,21 @@ function placeNormalReturns(
 ): void {
   for (const registration of snapshot.registrations) {
     const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
+    let totalRemaining = Math.max(0, desired - occupiedLeagueCount(snapshot, roster, registration.memberId));
+    let quotaRemaining = Math.max(
+      0,
+      protectedLeagueBudget(desired) - occupiedQuotaLeagueCount(snapshot, roster, registration.memberId),
+    );
     const existingCount = occupiedLeagueCount(snapshot, roster, registration.memberId);
-    const budget = Math.max(0, protectedLeagueBudget(desired) - existingCount);
-    const returning: RosterRebuildPriority[] = [];
+    const returning: Array<{ priority: RosterRebuildPriority; exempt: boolean }> = [];
     const rank3Plus: RosterRebuildPriority[] = [];
 
+    let exemptAbove = 0;
     for (const priority of [...registration.priorities].sort((a, b) => a.rank - b.rank)) {
       const league = leagues.get(priority.leagueId);
+      const isExempt = league?.exemptFromReturnQuota === true;
+      const quotaRank = priority.rank - exemptAbove;
+      if (isExempt) exemptAbove += 1;
       if (!league || league.category !== 'normal') continue;
       const predId = league.predecessorLeagueId;
       if (predId == null) continue;
@@ -399,13 +421,23 @@ function placeNormalReturns(
         });
         continue;
       }
-      if (priority.rank <= 2) returning.push(priority);
+      if (isExempt || quotaRank <= 2) returning.push({ priority, exempt: isExempt });
       else rank3Plus.push(priority);
     }
 
-    for (const priority of returning.slice(0, budget)) {
+    for (const { priority, exempt } of returning) {
       const league = leagues.get(priority.leagueId);
       if (!league) continue;
+      const withinBudget = totalRemaining > 0 && (exempt || quotaRemaining > 0);
+      if (!withinBudget) {
+        result.notes.push({
+          code: 'returner_exceeds_desired',
+          leagueId: league.id,
+          memberId: registration.memberId,
+          detail: `Returning ${league.name} at rank #${priority.rank} exceeds min(2, desired=${desired}) after existing roster count ${existingCount}.`,
+        });
+        continue;
+      }
       addPlacement(result, roster, {
         stage: 'returning',
         pass: null,
@@ -419,15 +451,8 @@ function placeNormalReturns(
         isTemporarySabbaticalFill: false,
         relatedSabbaticalId: null,
       });
-    }
-    for (const priority of returning.slice(budget)) {
-      const league = leagues.get(priority.leagueId);
-      result.notes.push({
-        code: 'returner_exceeds_desired',
-        leagueId: league?.id,
-        memberId: registration.memberId,
-        detail: `Returning ${league?.name ?? priority.leagueId} at rank #${priority.rank} exceeds min(2, desired=${desired}) after existing roster count ${existingCount}.`,
-      });
+      totalRemaining -= 1;
+      if (!exempt) quotaRemaining -= 1;
     }
     for (const priority of rank3Plus) {
       const league = leagues.get(priority.leagueId);
@@ -520,13 +545,21 @@ function seedRank3PlusHolds(
 ): void {
   for (const registration of snapshot.registrations) {
     const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
-    const committed = occupiedLeagueCount(snapshot, roster, registration.memberId);
-    let remaining = Math.max(0, protectedLeagueBudget(desired) - committed);
+    const totalCommitted = occupiedLeagueCount(snapshot, roster, registration.memberId);
+    const committed = occupiedQuotaLeagueCount(snapshot, roster, registration.memberId);
+    let remaining = Math.min(
+      Math.max(0, desired - totalCommitted),
+      Math.max(0, protectedLeagueBudget(desired) - committed),
+    );
     const candidates: RosterRebuildPriority[] = [];
+    let exemptAbove = 0;
     for (const priority of [...registration.priorities].sort((a, b) => a.rank - b.rank)) {
       const league = leagues.get(priority.leagueId);
+      const isExempt = league?.exemptFromReturnQuota === true;
+      const quotaRank = priority.rank - exemptAbove;
+      if (isExempt) exemptAbove += 1;
       if (!league || league.category !== 'normal') continue;
-      if (priority.rank <= 2) continue;
+      if (isExempt || quotaRank <= 2) continue;
       const predId = league.predecessorLeagueId;
       if (predId == null) continue;
       if (!(predecessorMembers.get(predId)?.has(registration.memberId) ?? false)) continue;
@@ -818,8 +851,11 @@ function holdDecision(input: {
   | { kind: 'decline'; outcome: WaitlistEventOutcome; reason: string } {
   const registration = input.registrationByMember.get(input.memberId);
   const desired = resolveDesiredLeagueCount(registration?.desiredLeagueCount);
-  const committed = occupiedLeagueCount(input.snapshot, input.roster, input.memberId);
-  const allowance = Math.max(0, protectedLeagueBudget(desired) - committed);
+  const totalCommitted = occupiedLeagueCount(input.snapshot, input.roster, input.memberId);
+  const committed = occupiedQuotaLeagueCount(input.snapshot, input.roster, input.memberId);
+  const allowance = input.league.exemptFromReturnQuota
+    ? Math.max(0, desired - totalCommitted)
+    : Math.min(Math.max(0, desired - totalCommitted), Math.max(0, protectedLeagueBudget(desired) - committed));
   const memberHolds = [...input.holds.values()]
     .filter((hold) => hold.memberId === input.memberId)
     .sort((a, b) => a.rank - b.rank);
@@ -1141,11 +1177,16 @@ function runLotteryFillStage(
     registration: RosterRebuildRegistration;
   };
 
-  const eligibleForFill = (registration: RosterRebuildRegistration, count: number, desired: number): boolean => {
+  const eligibleForFill = (
+    registration: RosterRebuildRegistration,
+    totalCount: number,
+    quotaCount: number,
+    desired: number,
+  ): boolean => {
     if (stage === 'open-registration') {
-      return count < protectedLeagueBudget(desired);
+      return totalCount < desired && quotaCount < protectedLeagueBudget(desired);
     }
-    return count >= 2 && desired > count;
+    return totalCount >= 2 && desired > totalCount;
   };
 
   const fillUntilSettled = (mode: WaitlistFillMode): void => {
@@ -1162,7 +1203,8 @@ function runLotteryFillStage(
           if (rosterHas(roster, league.id, registration.memberId)) continue;
           const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
           const count = occupiedLeagueCount(snapshot, roster, registration.memberId);
-          if (!eligibleForFill(registration, count, desired)) continue;
+          const quotaCount = occupiedQuotaLeagueCount(snapshot, roster, registration.memberId);
+          if (!eligibleForFill(registration, count, quotaCount, desired)) continue;
           const next = nextUnfilledPriority(registration, leagues, roster, registration.memberId, ['normal'], {
             isAvailable: (candidate) =>
               !memberHasSabbatical(snapshot, registration.memberId, candidate.id) &&
@@ -1246,7 +1288,8 @@ function runLotteryFillStage(
       if (rosterHas(roster, league.id, registration.memberId)) continue;
       const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
       const count = occupiedLeagueCount(snapshot, roster, registration.memberId);
-      if (!eligibleForFill(registration, count, desired)) continue;
+      const quotaCount = occupiedQuotaLeagueCount(snapshot, roster, registration.memberId);
+      if (!eligibleForFill(registration, count, quotaCount, desired)) continue;
       const priority = registration.priorities.find((row) => row.leagueId === league.id);
       if (!priority) continue;
       const next = nextUnfilledPriority(registration, leagues, roster, registration.memberId, ['normal'], {
@@ -1295,7 +1338,10 @@ function waitlistEntryWouldTakeFirstSecond(
   if (!registration) return false;
   if (!registrationMayJoinLeague(registration, league)) return false;
   const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
-  return occupiedLeagueCount(snapshot, roster, entry.memberId) < protectedLeagueBudget(desired);
+  const totalCount = occupiedLeagueCount(snapshot, roster, entry.memberId);
+  if (totalCount >= desired) return false;
+  if (league.exemptFromReturnQuota) return true;
+  return occupiedQuotaLeagueCount(snapshot, roster, entry.memberId) < protectedLeagueBudget(desired);
 }
 
 function waitlistFirstSecondEligibility(
@@ -1667,6 +1713,44 @@ function occupiedLeagueCount(snapshot: RosterRebuildSnapshot, roster: WorkingRos
   return ids.size;
 }
 
+/** Occupied leagues that count toward the 2-league protected return quota (excludes `exemptFromReturnQuota`). */
+function occupiedQuotaLeagueCount(
+  snapshot: RosterRebuildSnapshot,
+  roster: WorkingRoster,
+  memberId: number,
+): number {
+  const exemptIds = new Set(snapshot.leagues.filter((l) => l.exemptFromReturnQuota).map((l) => l.id));
+  const ids = new Set<number>();
+  for (const row of roster.values()) {
+    if (row.memberId !== memberId) continue;
+    if (exemptIds.has(row.leagueId)) continue;
+    ids.add(row.leagueId);
+  }
+  for (const key of snapshot.unmanagedOccupiedKeys) {
+    const [leagueIdRaw, memberIdRaw] = key.split(':');
+    if (Number(memberIdRaw) !== memberId) continue;
+    const leagueId = Number(leagueIdRaw);
+    if (exemptIds.has(leagueId)) continue;
+    ids.add(leagueId);
+  }
+  return ids.size;
+}
+
+/** Effective rank among non-exempt priorities (preserves sparse ranks like `#3` when no exempt league sits above). */
+function quotaRankForLeague(
+  registration: RosterRebuildRegistration,
+  leagues: Map<number, RosterRebuildLeague>,
+  leagueId: number,
+): number {
+  let exemptAbove = 0;
+  for (const priority of [...registration.priorities].sort((a, b) => a.rank - b.rank)) {
+    const league = leagues.get(priority.leagueId);
+    if (priority.leagueId === leagueId) return priority.rank - exemptAbove;
+    if (league?.exemptFromReturnQuota) exemptAbove += 1;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 function predecessorMembersByLeague(snapshot: RosterRebuildSnapshot): Map<number, Set<number>> {
   const map = new Map<number, Set<number>>();
   for (const row of snapshot.predecessorRosters) {
@@ -1730,7 +1814,13 @@ function memberHasSabbatical(
   leagueId: number,
   extra: readonly Pick<WorkingSabbatical, 'leagueId' | 'memberId'>[] = [],
 ): boolean {
-  if (snapshot.activeSabbaticals.some((row) => row.memberId === memberId && row.leagueId === leagueId)) return true;
+  if (
+    snapshot.activeSabbaticals.some(
+      (row) => row.leagueId === leagueId && (row.memberId === memberId || row.partnerMemberId === memberId),
+    )
+  ) {
+    return true;
+  }
   if (extra.some((row) => row.memberId === memberId && row.leagueId === leagueId)) return true;
   return snapshot.registrations.some(
     (registration) => registration.memberId === memberId && registration.sabbaticalLeagueIds.includes(leagueId),

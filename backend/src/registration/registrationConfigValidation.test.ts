@@ -45,11 +45,12 @@ describe('registration configuration validation', () => {
     );
   });
 
-  test('accepts BYOT waitlists but rejects invalid BYOT league settings', () => {
+  test('accepts BYOT waitlists and doubles sabbaticals, while rejecting non-doubles BYOT sabbaticals', () => {
     expect(() =>
       assertValidLeagueRegistrationSettings({
         id: 10,
         leagueType: 'bring_your_own_team',
+        format: 'teams',
         capacityType: 'team',
         capacityValue: 24,
         registrationFeeOverrideMinor: 5000,
@@ -58,11 +59,25 @@ describe('registration configuration validation', () => {
       })
     ).not.toThrow();
 
+    expect(() =>
+      assertValidLeagueRegistrationSettings({
+        id: 11,
+        leagueType: 'bring_your_own_team',
+        format: 'doubles',
+        capacityType: 'team',
+        capacityValue: 16,
+        registrationFeeOverrideMinor: 5000,
+        allowsWaitlist: true,
+        allowsSabbatical: true,
+      })
+    ).not.toThrow();
+
     expectValidationError(
       () =>
         assertValidLeagueRegistrationSettings({
           id: 10,
           leagueType: 'bring_your_own_team',
+          format: 'teams',
           capacityType: 'individual',
           capacityValue: 24,
           registrationFeeOverrideMinor: 5000,

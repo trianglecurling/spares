@@ -23,15 +23,41 @@ function SaturdayInstructionalArticleLink({ children }: { children: string }) {
   );
 }
 
+function SabbaticalsExplainerLink() {
+  return (
+    <Link
+      to="/explainers/sabbaticals"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-medium text-primary-teal-link underline hover:opacity-90"
+    >
+      How sabbaticals work
+    </Link>
+  );
+}
+
 function WaitlistsExplainerLink() {
   return (
     <Link
       to="/explainers/waitlists"
       target="_blank"
       rel="noopener noreferrer"
-      className="font-medium text-primary-teal underline hover:text-primary-teal/80"
+      className="font-medium text-primary-teal-link underline hover:opacity-90"
     >
       How waitlists work
+    </Link>
+  );
+}
+
+function WaitlistsPageLink() {
+  return (
+    <Link
+      to="/waitlists"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-medium text-primary-teal-link underline hover:opacity-90"
+    >
+      Waitlists
     </Link>
   );
 }
@@ -69,33 +95,23 @@ function ReturningMemberIntro() {
           </li>
           <li>
             <span className="font-medium text-gray-900">Sabbatical</span> — step away from a league for this session while
-            keeping your right to return later. There is a small fee for this option.
+            keeping your right to return later. There is a small fee for this option. See <SabbaticalsExplainerLink />.
           </li>
         </ul>
-        <p className="text-sm text-gray-700">
-          Waitlists are used to fill league vacancies after all returning participants are rostered. Waitlists are processed after the priority
-          registration period. To join another league, you must first join its waitlist. Some leagues may move through their waitlists quickly
-          while others may take longer. You will stay on the waitlist until you remove yourself or you decline an offer to join the league twice.
-        </p>
       </section>
 
-      <section className="space-y-2">
-        <h2 className="app-section-title">Read more</h2>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-gray-700">
-          <li>
-            <WaitlistsExplainerLink />
-          </li>
-          <li>
-            <Link
-              to="/explainers/sabbaticals"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary-teal underline hover:text-primary-teal/80"
-            >
-              How sabbaticals work
-            </Link>
-          </li>
-        </ul>
+      <section className="space-y-3">
+        <h2 className="app-section-title">Waitlists</h2>
+        <p className="text-sm text-gray-700">
+          Waitlists are used to fill league vacancies after returning participants are rostered and are processed after
+          the priority registration period. Some waitlists move quickly while others may take longer.
+        </p>
+        <p className="text-sm text-gray-700">
+          Upon registering, you will be automatically added to waitlists for leagues that you rank <em>above</em> your
+          second guaranteed return league. Third league requests do not automatically join waitlists, but you are
+          welcome to add yourself on the <WaitlistsPageLink /> page. For more information, see{' '}
+          <WaitlistsExplainerLink />.
+        </p>
       </section>
     </>
   );
@@ -128,13 +144,15 @@ function NewMemberIntro({ recommendSaturdayInstructional }: { recommendSaturdayI
       </section>
 
       <section className="space-y-3">
-        <h2 className="app-section-title">How league rosters are built</h2>
+        <h2 className="app-section-title">Waitlists</h2>
         <p className="text-sm text-gray-700">
-          Returning members are placed first. Remaining spots are offered from waitlists after priority registration.
+          Returning members are placed first. Remaining spots are filled from waitlists after priority registration.
         </p>
         <p className="text-sm text-gray-700">
-          Adding a league to your list joins its waitlist. Add as many as you can — some waitlists move quickly, others
-          take longer. Extra leagues never commit you to more than the number you chose to play.
+          Adding a waitlist-eligible league to your list during priority registration automatically joins its waitlist.
+          Add as many options as fit your schedule — some waitlists move quickly, while others take longer. Extra
+          leagues never commit you to more than the number you chose to play. For more information, see{' '}
+          <WaitlistsExplainerLink />.
         </p>
       </section>
     </>

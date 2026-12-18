@@ -26,6 +26,7 @@ export type RosterRebuildLeague = {
   predecessorName: string | null;
   isPlayInBased: boolean;
   isJuniorRecreational: boolean;
+  exemptFromReturnQuota?: boolean;
   category: LeagueCategory;
   /** Effective registration fee in cents; 0 is a free (typically daytime) league. */
   registrationFeeMinor: number;
@@ -86,6 +87,7 @@ export type RosterRebuildSabbatical = {
   id: number;
   leagueId: number;
   memberId: number;
+  partnerMemberId?: number | null;
   status: string;
 };
 

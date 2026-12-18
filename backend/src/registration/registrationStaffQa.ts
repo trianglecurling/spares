@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import { resolveAdjacentSessionsForLeagues } from '../services/curlingSessionService.js';
 import type { Member } from '../types.js';
@@ -454,6 +454,7 @@ export async function getStaffReturningPlayersQa(input: {
       format: schema.leagues.format,
       waitlist_id: schema.leagues.waitlist_id,
       is_play_in_based: schema.leagues.is_play_in_based,
+      exempt_from_return_quota: schema.leagues.exempt_from_return_quota,
       registration_fee_minor: schema.leagues.registration_fee_minor,
     })
     .from(schema.leagues)
@@ -623,20 +624,32 @@ export async function getStaffReturningPlayersQa(input: {
   const sabbaticalRows = await db
     .select({
       memberId: schema.curlingLeagueSabbaticals.member_id,
+      partnerMemberId: schema.curlingLeagueSabbaticals.partner_member_id,
       originalLeagueId: schema.curlingLeagueSabbaticals.original_league_id,
       currentLeagueId: schema.curlingLeagueSabbaticals.current_league_id,
       status: schema.curlingLeagueSabbaticals.status,
     })
     .from(schema.curlingLeagueSabbaticals)
-    .where(inArray(schema.curlingLeagueSabbaticals.member_id, memberIds));
+    .where(
+      or(
+        inArray(schema.curlingLeagueSabbaticals.member_id, memberIds),
+        inArray(schema.curlingLeagueSabbaticals.partner_member_id, memberIds),
+      ),
+    );
   for (const row of sabbaticalRows) {
-    const list = sabbaticalsByMemberId.get(row.memberId) ?? [];
-    list.push({
+    const entry = {
       originalLeagueId: row.originalLeagueId,
       currentLeagueId: row.currentLeagueId,
       status: row.status,
-    });
+    };
+    const list = sabbaticalsByMemberId.get(row.memberId) ?? [];
+    list.push(entry);
     sabbaticalsByMemberId.set(row.memberId, list);
+    if (row.partnerMemberId != null) {
+      const partnerList = sabbaticalsByMemberId.get(row.partnerMemberId) ?? [];
+      partnerList.push(entry);
+      sabbaticalsByMemberId.set(row.partnerMemberId, partnerList);
+    }
   }
 
   const predecessorIds = [

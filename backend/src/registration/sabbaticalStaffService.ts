@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import { memberContactEmails } from '../utils/memberParentEmail.js';
 import type { CurlingLeagueSabbaticalStatusSqlite } from '../db/drizzle-schema.js';
@@ -51,6 +51,7 @@ export async function listLeagueSabbaticals(leagueId: number) {
     .select({
       id: schema.curlingLeagueSabbaticals.id,
       memberId: schema.curlingLeagueSabbaticals.member_id,
+      partnerMemberId: schema.curlingLeagueSabbaticals.partner_member_id,
       name: schema.members.name,
       email: schema.members.email,
       guardian_email: schema.members.guardian_email,
@@ -72,9 +73,29 @@ export async function listLeagueSabbaticals(leagueId: number) {
     )
     .orderBy(asc(schema.members.name));
 
+  const partnerIds = Array.from(
+    new Set(
+      rows
+        .map((row) => row.partnerMemberId)
+        .filter((id): id is number => id != null),
+    ),
+  );
+  const partnerNamesById = new Map<number, string>();
+  if (partnerIds.length > 0) {
+    const partnerRows = await db
+      .select({ id: schema.members.id, name: schema.members.name })
+      .from(schema.members)
+      .where(inArray(schema.members.id, partnerIds));
+    for (const partner of partnerRows) {
+      partnerNamesById.set(partner.id, partner.name);
+    }
+  }
+
   return rows.map((row) => ({
     id: row.id,
     memberId: row.memberId,
+    partnerMemberId: row.partnerMemberId ?? null,
+    partnerName: row.partnerMemberId != null ? partnerNamesById.get(row.partnerMemberId) ?? null : null,
     name: row.name,
     ...memberContactEmails(row),
     status: row.status,
@@ -89,78 +110,109 @@ export async function listLeagueSabbaticals(leagueId: number) {
 export async function addLeagueSabbatical(input: {
   leagueId: number;
   memberId: number;
+  partnerMemberId?: number | null;
   reason: string;
   actorMemberId: number;
 }) {
   const reason = requireReason(input.reason);
   const league = await loadLeague(input.leagueId);
+  const isDoublesByot = league.league_type === 'bring_your_own_team' && league.format === 'doubles';
 
-  if (league.league_type === 'bring_your_own_team') {
+  if (league.league_type === 'bring_your_own_team' && !isDoublesByot) {
     throw new SabbaticalStaffValidationError({
-      league: 'Bring-your-own-team leagues do not use sabbaticals.',
+      league: 'Only standard and doubles leagues use sabbaticals.',
     });
   }
   if (league.allows_sabbatical !== 1) {
     throw new SabbaticalStaffValidationError({ league: 'This league does not allow sabbaticals.' });
   }
 
+  const partnerMemberId = isDoublesByot ? input.partnerMemberId ?? null : null;
+  if (isDoublesByot) {
+    if (partnerMemberId == null) {
+      throw new SabbaticalStaffValidationError({
+        partnerMemberId: 'Doubles sabbaticals require selecting both teammates.',
+      });
+    }
+    if (partnerMemberId === input.memberId) {
+      throw new SabbaticalStaffValidationError({
+        partnerMemberId: 'Choose two different members for a doubles team sabbatical.',
+      });
+    }
+  }
+
   const { db, schema } = getDrizzleDb();
 
-  const [member] = await db
-    .select({ id: schema.members.id })
+  const memberIdsToCheck = partnerMemberId != null ? [input.memberId, partnerMemberId] : [input.memberId];
+  const memberRows = await db
+    .select({ id: schema.members.id, name: schema.members.name })
     .from(schema.members)
-    .where(eq(schema.members.id, input.memberId))
-    .limit(1);
-  if (!member) {
+    .where(inArray(schema.members.id, memberIdsToCheck));
+  const membersById = new Map(memberRows.map((row) => [row.id, row.name]));
+  if (!membersById.has(input.memberId)) {
     throw new SabbaticalStaffValidationError({ member: 'Member not found.' });
   }
-
-  const [existingSabbatical] = await db
-    .select({ id: schema.curlingLeagueSabbaticals.id })
-    .from(schema.curlingLeagueSabbaticals)
-    .where(
-      and(
-        eq(schema.curlingLeagueSabbaticals.member_id, input.memberId),
-        eq(schema.curlingLeagueSabbaticals.current_league_id, input.leagueId),
-        inArray(schema.curlingLeagueSabbaticals.status, ACTIVE_SABBATICAL_STATUSES)
-      )
-    )
-    .limit(1);
-  if (existingSabbatical) {
-    throw new SabbaticalStaffValidationError({
-      member: 'This member is already on sabbatical for this league.',
-    });
+  if (partnerMemberId != null && !membersById.has(partnerMemberId)) {
+    throw new SabbaticalStaffValidationError({ partnerMemberId: 'Partner member not found.' });
   }
 
-  const activeSabbaticals = await db
-    .select({ id: schema.curlingLeagueSabbaticals.id })
-    .from(schema.curlingLeagueSabbaticals)
-    .where(
-      and(
-        eq(schema.curlingLeagueSabbaticals.member_id, input.memberId),
-        inArray(schema.curlingLeagueSabbaticals.status, ACTIVE_SABBATICAL_STATUSES)
+  for (const checkMemberId of memberIdsToCheck) {
+    const memberLabel = membersById.get(checkMemberId) ?? 'This member';
+    const [existingSabbatical] = await db
+      .select({ id: schema.curlingLeagueSabbaticals.id })
+      .from(schema.curlingLeagueSabbaticals)
+      .where(
+        and(
+          or(
+            eq(schema.curlingLeagueSabbaticals.member_id, checkMemberId),
+            eq(schema.curlingLeagueSabbaticals.partner_member_id, checkMemberId),
+          ),
+          eq(schema.curlingLeagueSabbaticals.current_league_id, input.leagueId),
+          inArray(schema.curlingLeagueSabbaticals.status, ACTIVE_SABBATICAL_STATUSES)
+        )
       )
-    );
-  if (activeSabbaticals.length >= SIMULTANEOUS_SABBATICAL_LIMIT) {
-    throw new SabbaticalStaffValidationError({
-      member: `A member may be on sabbatical for at most ${SIMULTANEOUS_SABBATICAL_LIMIT} leagues at the same time.`,
-    });
+      .limit(1);
+    if (existingSabbatical) {
+      throw new SabbaticalStaffValidationError({
+        member: `${memberLabel} is already on sabbatical for this league.`,
+      });
+    }
+
+    const activeSabbaticals = await db
+      .select({ id: schema.curlingLeagueSabbaticals.id })
+      .from(schema.curlingLeagueSabbaticals)
+      .where(
+        and(
+          or(
+            eq(schema.curlingLeagueSabbaticals.member_id, checkMemberId),
+            eq(schema.curlingLeagueSabbaticals.partner_member_id, checkMemberId),
+          ),
+          inArray(schema.curlingLeagueSabbaticals.status, ACTIVE_SABBATICAL_STATUSES)
+        )
+      );
+    if (activeSabbaticals.length >= SIMULTANEOUS_SABBATICAL_LIMIT) {
+      throw new SabbaticalStaffValidationError({
+        member: `${memberLabel} may be on sabbatical for at most ${SIMULTANEOUS_SABBATICAL_LIMIT} leagues at the same time.`,
+      });
+    }
   }
 
-  const [activeRoster] = await db
-    .select({ id: schema.leagueRoster.id })
-    .from(schema.leagueRoster)
-    .where(
-      and(
-        eq(schema.leagueRoster.league_id, input.leagueId),
-        eq(schema.leagueRoster.member_id, input.memberId)
+  if (!isDoublesByot) {
+    const [activeRoster] = await db
+      .select({ id: schema.leagueRoster.id })
+      .from(schema.leagueRoster)
+      .where(
+        and(
+          eq(schema.leagueRoster.league_id, input.leagueId),
+          eq(schema.leagueRoster.member_id, input.memberId)
+        )
       )
-    )
-    .limit(1);
-  if (activeRoster) {
-    throw new SabbaticalStaffValidationError({
-      member: 'This member is on the roster for this league.',
-    });
+      .limit(1);
+    if (activeRoster) {
+      throw new SabbaticalStaffValidationError({
+        member: 'This member is on the roster for this league.',
+      });
+    }
   }
 
   const startDate = normalizeDateString(league.first_day_of_play ?? league.start_date);
@@ -170,11 +222,17 @@ export async function addLeagueSabbatical(input: {
     });
   }
 
+  const lineageMemberKey =
+    partnerMemberId != null
+      ? [input.memberId, partnerMemberId].sort((a, b) => a - b).join('+')
+      : String(input.memberId);
+
   const [created] = await db
     .insert(schema.curlingLeagueSabbaticals)
     .values({
       member_id: input.memberId,
-      lineage_key: `${input.memberId}:${input.leagueId}`,
+      partner_member_id: partnerMemberId,
+      lineage_key: `${lineageMemberKey}:${input.leagueId}`,
       original_league_id: input.leagueId,
       current_league_id: input.leagueId,
       source_registration_id: null,
@@ -188,12 +246,14 @@ export async function addLeagueSabbatical(input: {
     .returning({
       id: schema.curlingLeagueSabbaticals.id,
       memberId: schema.curlingLeagueSabbaticals.member_id,
+      partnerMemberId: schema.curlingLeagueSabbaticals.partner_member_id,
     });
 
   return {
     id: created.id,
     leagueId: input.leagueId,
     memberId: created.memberId,
+    partnerMemberId: created.partnerMemberId ?? null,
   };
 }
 
@@ -214,7 +274,10 @@ export async function removeLeagueSabbatical(input: {
     .from(schema.curlingLeagueSabbaticals)
     .where(
       and(
-        eq(schema.curlingLeagueSabbaticals.member_id, input.memberId),
+        or(
+          eq(schema.curlingLeagueSabbaticals.member_id, input.memberId),
+          eq(schema.curlingLeagueSabbaticals.partner_member_id, input.memberId),
+        ),
         eq(schema.curlingLeagueSabbaticals.current_league_id, input.leagueId),
         inArray(schema.curlingLeagueSabbaticals.status, ACTIVE_SABBATICAL_STATUSES)
       )

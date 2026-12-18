@@ -153,6 +153,7 @@ interface League {
   waitlistId?: number | null;
   isPlayInBased?: boolean;
   isJuniorRecreational?: boolean;
+  exemptFromReturnQuota?: boolean;
   playInSpotCount?: number;
   allowsSabbatical: boolean;
   allowsDropIns?: boolean;
@@ -161,6 +162,7 @@ interface League {
   predecessorLeagueId: number | null;
   successorLeagueId: number | null;
   publicNotes?: string | null;
+  additionalRulesUrl?: string | null;
   teamFormation?: 'coordinator' | 'skips_draft';
   drawDurationMinutes: number;
   /** Ice prep minutes aligned with drawTimes. */
@@ -230,6 +232,8 @@ interface LeagueManager {
 interface LeagueSabbaticalMember {
   id: number;
   memberId: number;
+  partnerMemberId?: number | null;
+  partnerName?: string | null;
   name: string;
   email: string | null;
   parentEmail?: string | null;
@@ -489,10 +493,12 @@ export default function LeagueDetail() {
     dropInFeeDollars: '' as number | '',
     isPlayInBased: false,
     isJuniorRecreational: false,
+    exemptFromReturnQuota: false,
     playInSpotCount: 2 as number | '',
     predecessorLeagueId: 0,
     teamFormation: 'coordinator' as 'coordinator' | 'skips_draft',
     publicNotes: '',
+    additionalRulesUrl: '',
   });
   const [showExceptionPicker, setShowExceptionPicker] = useState(false);
   const [exceptionToAdd, setExceptionToAdd] = useState('');
@@ -531,7 +537,11 @@ export default function LeagueDetail() {
   const [sabbaticalMembers, setSabbaticalMembers] = useState<LeagueSabbaticalMember[]>([]);
   const [sabbaticalAddReason, setSabbaticalAddReason] = useState('');
   const [sabbaticalAddSubmitting, setSabbaticalAddSubmitting] = useState(false);
+  const [sabbaticalTeamMember1, setSabbaticalTeamMember1] = useState<MemberSearchResult | null>(null);
+  const [sabbaticalTeamMember2, setSabbaticalTeamMember2] = useState<MemberSearchResult | null>(null);
   const sabbaticalAddReasonId = useId();
+  const sabbaticalTeamMember1Id = useId();
+  const sabbaticalTeamMember2Id = useId();
 
   const [divisionModalOpen, setDivisionModalOpen] = useState(false);
   const [editingDivision, setEditingDivision] = useState<Division | null>(null);
@@ -586,7 +596,14 @@ export default function LeagueDetail() {
     [declaredTeams, rosterMembers, showsDeclaredTeams],
   );
   const sabbaticalMemberIds = useMemo(() => {
-    return new Set(sabbaticalMembers.map((entry) => entry.memberId));
+    const ids = new Set<number>();
+    for (const entry of sabbaticalMembers) {
+      ids.add(entry.memberId);
+      if (entry.partnerMemberId != null) {
+        ids.add(entry.partnerMemberId);
+      }
+    }
+    return ids;
   }, [sabbaticalMembers]);
   const leagueAccess = useMemo(() => {
     if (!member || !Number.isFinite(numericLeagueId)) {
@@ -1166,10 +1183,12 @@ export default function LeagueDetail() {
           : '',
       isPlayInBased: league.format === 'instructional' ? false : (league.isPlayInBased ?? false),
       isJuniorRecreational: league.isJuniorRecreational ?? false,
+      exemptFromReturnQuota: league.exemptFromReturnQuota ?? false,
       playInSpotCount: league.playInSpotCount ?? 2,
       predecessorLeagueId: league.predecessorLeagueId ?? 0,
       teamFormation: league.teamFormation ?? 'coordinator',
       publicNotes: league.publicNotes ?? '',
+      additionalRulesUrl: league.additionalRulesUrl ?? '',
     });
     setShowExceptionPicker(false);
     setExceptionToAdd('');
@@ -1398,11 +1417,13 @@ export default function LeagueDetail() {
           : null,
         isPlayInBased: leagueForm.format === 'instructional' ? false : leagueForm.isPlayInBased,
         isJuniorRecreational: leagueForm.isJuniorRecreational,
+        exemptFromReturnQuota: leagueForm.exemptFromReturnQuota,
         playInSpotCount:
           leagueForm.playInSpotCount === '' ? 2 : Math.max(0, Math.round(Number(leagueForm.playInSpotCount))),
         predecessorLeagueId: leagueForm.predecessorLeagueId || null,
         teamFormation: leagueForm.teamFormation,
         publicNotes: leagueForm.publicNotes.trim() || null,
+        additionalRulesUrl: leagueForm.additionalRulesUrl.trim() || null,
       };
 
       const updated = await patch('/leagues/{id}', registrationPayload, { id: String(numericLeagueId) });
@@ -1644,22 +1665,36 @@ export default function LeagueDetail() {
     }
   };
 
-  const handleAddSabbatical = async (candidate: MemberSearchResult) => {
+  const handleAddSabbatical = async (candidate: MemberSearchResult, partner?: MemberSearchResult | null) => {
     const reason = sabbaticalAddReason.trim();
     if (!reason) {
       showAlert('Enter a reason before adding a sabbatical.', 'warning');
+      return;
+    }
+    const isDoublesByot = league?.leagueType === 'bring_your_own_team' && league?.format === 'doubles';
+    if (isDoublesByot && !partner) {
+      showAlert('Select both teammates before adding a doubles team sabbatical.', 'warning');
       return;
     }
     setSabbaticalAddSubmitting(true);
     try {
       await post(
         '/leagues/{id}/sabbaticals',
-        { memberId: candidate.id, reason },
+        {
+          memberId: candidate.id,
+          ...(isDoublesByot && partner ? { partnerMemberId: partner.id } : {}),
+          reason,
+        },
         { id: String(numericLeagueId) }
       );
       setSabbaticalAddReason('');
+      setSabbaticalTeamMember1(null);
+      setSabbaticalTeamMember2(null);
       await loadSabbaticals();
-      showAlert(`${candidate.name} added to sabbatical.`, 'success');
+      showAlert(
+        partner ? `${candidate.name} & ${partner.name} added to sabbatical.` : `${candidate.name} added to sabbatical.`,
+        'success',
+      );
     } catch (error: unknown) {
       console.error('Failed to add sabbatical:', error);
       showAlert(formatApiError(error, 'Failed to add sabbatical'), 'error');
@@ -1669,9 +1704,10 @@ export default function LeagueDetail() {
   };
 
   const handleRemoveSabbatical = async (entry: LeagueSabbaticalMember) => {
+    const label = entry.partnerName ? `${entry.name} & ${entry.partnerName}` : entry.name;
     const confirmed = await confirm({
       title: 'Remove sabbatical',
-      message: `Remove ${entry.name} from the sabbatical list for this league? Their protected spot will be released.`,
+      message: `Remove ${label} from the sabbatical list for this league? Their protected spot will be released.`,
       confirmText: 'Remove',
       variant: 'danger',
     });
@@ -1687,7 +1723,7 @@ export default function LeagueDetail() {
         }
       );
       await loadSabbaticals();
-      showAlert(`${entry.name} removed from sabbatical.`, 'success');
+      showAlert(`${label} removed from sabbatical.`, 'success');
     } catch (error: unknown) {
       console.error('Failed to remove sabbatical:', error);
       showAlert(formatApiError(error, 'Failed to remove sabbatical'), 'error');
@@ -2600,7 +2636,7 @@ export default function LeagueDetail() {
                                 ...(next === 'bring_your_own_team'
                                   ? {
                                       capacityType: 'team' as const,
-                                      allowsSabbatical: false,
+                                      ...(leagueForm.format === 'doubles' ? {} : { allowsSabbatical: false }),
                                     }
                                   : { capacityType: 'individual' as const }),
                               });
@@ -2759,6 +2795,30 @@ export default function LeagueDetail() {
                         />
                       </FormField>
                     </div>
+                    <div className="sm:col-span-2">
+                      <FormField
+                        label="Additional rules"
+                        htmlFor="leagueCfgAdditionalRulesUrl"
+                        optional
+                        helperText="Shown as a link at the end of the league type description on the public leagues page. Use a full URL or a site path."
+                      >
+                        {({ describedBy }) => (
+                          <input
+                            id="leagueCfgAdditionalRulesUrl"
+                            type="text"
+                            inputMode="url"
+                            value={leagueForm.additionalRulesUrl}
+                            onChange={(e) =>
+                              setLeagueForm({ ...leagueForm, additionalRulesUrl: e.target.value })
+                            }
+                            placeholder="https://example.com/rules or /articles/rules"
+                            className="app-input"
+                            autoComplete="off"
+                            aria-describedby={describedBy}
+                          />
+                        )}
+                      </FormField>
+                    </div>
                   </div>
 
                   <fieldset className="space-y-2 border-0 p-0 min-w-0">
@@ -2797,6 +2857,18 @@ export default function LeagueDetail() {
                     }
                   />
 
+                  <FormCheckbox
+                    label="Exempt from returning leagues quota"
+                    helperText="Members can have a guaranteed return to this league without it counting toward the maximum of 2 guaranteed league returns."
+                    checked={leagueForm.exemptFromReturnQuota}
+                    onChange={(checked) =>
+                      setLeagueForm((prev) => ({
+                        ...prev,
+                        exemptFromReturnQuota: checked,
+                      }))
+                    }
+                  />
+
                   {leagueForm.format !== 'instructional' ? (
                     <div className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
                       <FormCheckbox
@@ -2815,15 +2887,7 @@ export default function LeagueDetail() {
                         <FormField
                           label="Play-in spots"
                           htmlFor="leagueCfgPlayInSpotCount"
-                          helperText={
-                            leagueForm.capacityType === 'team'
-                              ? `Teams decided by playdowns. The remaining ${Math.max(
-                                  0,
-                                  (leagueForm.capacityValue || 0) -
-                                    (leagueForm.playInSpotCount === '' ? 0 : leagueForm.playInSpotCount),
-                                )} of ${leagueForm.capacityValue || 0} team spots are granted by TLINE points.`
-                              : 'Teams decided by playdowns; the rest of the capacity is granted by TLINE points.'
-                          }
+                          helperText="Number of team spots decided by the play-in event."
                         >
                           <input
                             id="leagueCfgPlayInSpotCount"
@@ -3511,24 +3575,25 @@ export default function LeagueDetail() {
                   This league is configured not to allow sabbaticals.
                 </p>
               )}
-              {league?.leagueType === 'bring_your_own_team' && (
+              {league?.leagueType === 'bring_your_own_team' && league.format !== 'doubles' && (
                 <p className="text-sm text-amber-700 dark:text-amber-300">
-                  Bring-your-own-team leagues do not use sabbaticals.
+                  Only standard and doubles leagues use sabbaticals.
                 </p>
               )}
             </div>
 
             {canManageSabbaticals &&
               league?.allowsSabbatical &&
-              league.leagueType !== 'bring_your_own_team' && (
+              (league.leagueType !== 'bring_your_own_team' || league.format === 'doubles') && (
                 <div className="app-card space-y-3">
                   <div>
                     <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Add member to sabbatical
+                      {league.format === 'doubles' ? 'Add doubles team to sabbatical' : 'Add member to sabbatical'}
                     </h3>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Search for a member and record a staff reason. This bypasses normal registration
-                      eligibility checks.
+                      {league.format === 'doubles'
+                        ? 'Select both teammates and record a staff reason. This bypasses normal registration eligibility checks.'
+                        : 'Search for a member and record a staff reason. This bypasses normal registration eligibility checks.'}
                     </p>
                   </div>
                   <FormField label="Staff reason" htmlFor={sabbaticalAddReasonId} required>
@@ -3542,24 +3607,87 @@ export default function LeagueDetail() {
                       disabled={sabbaticalAddSubmitting}
                     />
                   </FormField>
-                  <MemberAutocomplete
-                    value=""
-                    onChange={() => {}}
-                    onSelectOption={handleAddSabbatical}
-                    placeholder="Search members by name or email"
-                    minQueryLength={2}
-                    openOnFocus={false}
-                    noMatchesText="No members found"
-                    disabled={sabbaticalAddSubmitting || !sabbaticalAddReason.trim()}
-                    filterOption={(option) => !sabbaticalMemberIds.has(option.id)}
-                  />
+                  {league.format === 'doubles' ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <FormField label="Player 1" htmlFor={sabbaticalTeamMember1Id} required>
+                          <MemberAutocomplete
+                            inputId={sabbaticalTeamMember1Id}
+                            value={sabbaticalTeamMember1?.id ?? ''}
+                            onChange={(val) => {
+                              if (val === '') setSabbaticalTeamMember1(null);
+                            }}
+                            onSelectOption={(option) => setSabbaticalTeamMember1(option)}
+                            placeholder="Search first teammate"
+                            minQueryLength={2}
+                            openOnFocus={false}
+                            noMatchesText="No members found"
+                            disabled={sabbaticalAddSubmitting}
+                            filterOption={(option) =>
+                              !sabbaticalMemberIds.has(option.id) && option.id !== sabbaticalTeamMember2?.id
+                            }
+                          />
+                        </FormField>
+                        <FormField label="Player 2" htmlFor={sabbaticalTeamMember2Id} required>
+                          <MemberAutocomplete
+                            inputId={sabbaticalTeamMember2Id}
+                            value={sabbaticalTeamMember2?.id ?? ''}
+                            onChange={(val) => {
+                              if (val === '') setSabbaticalTeamMember2(null);
+                            }}
+                            onSelectOption={(option) => setSabbaticalTeamMember2(option)}
+                            placeholder="Search second teammate"
+                            minQueryLength={2}
+                            openOnFocus={false}
+                            noMatchesText="No members found"
+                            disabled={sabbaticalAddSubmitting}
+                            filterOption={(option) =>
+                              !sabbaticalMemberIds.has(option.id) && option.id !== sabbaticalTeamMember1?.id
+                            }
+                          />
+                        </FormField>
+                      </div>
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          if (sabbaticalTeamMember1 && sabbaticalTeamMember2) {
+                            void handleAddSabbatical(sabbaticalTeamMember1, sabbaticalTeamMember2);
+                          }
+                        }}
+                        disabled={
+                          sabbaticalAddSubmitting ||
+                          !sabbaticalAddReason.trim() ||
+                          !sabbaticalTeamMember1 ||
+                          !sabbaticalTeamMember2
+                        }
+                      >
+                        {sabbaticalAddSubmitting ? 'Adding...' : 'Add team sabbatical'}
+                      </Button>
+                    </div>
+                  ) : (
+                    <MemberAutocomplete
+                      value=""
+                      onChange={() => {}}
+                      onSelectOption={(candidate) => {
+                        void handleAddSabbatical(candidate);
+                      }}
+                      placeholder="Search members by name or email"
+                      minQueryLength={2}
+                      openOnFocus={false}
+                      noMatchesText="No members found"
+                      disabled={sabbaticalAddSubmitting || !sabbaticalAddReason.trim()}
+                      filterOption={(option) => !sabbaticalMemberIds.has(option.id)}
+                    />
+                  )}
                 </div>
               )}
 
             <div className="app-card">
               {sabbaticalMembers.length === 0 ? (
                 <div className="text-center py-8 text-gray-500 dark:text-gray-400">
-                  No members are on sabbatical for this league.
+                  {league?.format === 'doubles'
+                    ? 'No doubles teams are on sabbatical for this league.'
+                    : 'No members are on sabbatical for this league.'}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -3570,7 +3698,7 @@ export default function LeagueDetail() {
                     >
                       <div className="space-y-1">
                         <div className="text-sm font-medium text-gray-800 dark:text-gray-200">
-                          {entry.name}
+                          {entry.partnerName ? `${entry.name} & ${entry.partnerName}` : entry.name}
                         </div>
                         {entry.email && (
                           <div className="text-xs text-gray-500 dark:text-gray-400">

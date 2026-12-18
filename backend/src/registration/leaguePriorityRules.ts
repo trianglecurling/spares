@@ -19,7 +19,7 @@ export const MAX_PROTECTED_CLAIMS = 2;
 export const MAX_SIMULTANEOUS_SABBATICALS = 2;
 
 /** Minimum players (linked members + pending names) required to declare a play-in team. */
-export const MIN_PLAY_IN_ROSTER_SIZE = 2;
+export const MIN_PLAY_IN_ROSTER_SIZE = 3;
 
 /** Derived guarantee label for a priority list entry. Never stored. */
 export type LeaguePriorityGuaranteeLabel =
@@ -29,6 +29,7 @@ export type LeaguePriorityGuaranteeLabel =
   | 'available'
   | 'temporary_spot_available'
   | 'waitlisted'
+  | 'play_in_rules_dependent'
   | 'subject_to_availability'
   | 'superfluous';
 
@@ -39,18 +40,16 @@ export const LEAGUE_PRIORITY_GUARANTEE_LABEL_TEXT: Record<LeaguePriorityGuarante
   available: 'Available',
   temporary_spot_available: 'Temporary spot available',
   waitlisted: 'Waitlisted',
+  play_in_rules_dependent: 'Entry depends on Tuesday League Rules',
   subject_to_availability: 'Subject to availability',
   superfluous: 'Superfluous',
 };
 
-/** Product-facing chip text. Play-in guarantees are entry, not a returning-member hold. */
+/** Product-facing chip text. */
 export function leaguePriorityGuaranteeLabelText(
   label: LeaguePriorityGuaranteeLabel,
-  league?: { isPlayInBased?: boolean } | null,
+  _league?: { isPlayInBased?: boolean } | null,
 ): string {
-  if (label === 'guaranteed_return' && league?.isPlayInBased === true) {
-    return 'Guaranteed entry';
-  }
   return LEAGUE_PRIORITY_GUARANTEE_LABEL_TEXT[label];
 }
 
@@ -62,6 +61,7 @@ export type PriorityLeagueShape = {
   format: 'teams' | 'doubles' | 'instructional';
   allowsWaitlist: boolean;
   isPlayInBased?: boolean;
+  exemptFromReturnQuota?: boolean;
   registrationFeeMinor: number;
 };
 
@@ -137,21 +137,48 @@ export function priorityHasLinkedMemberRoster(priority: PriorityRosterShape): bo
  * decision for it is stale — for example after last-session leagues are
  * re-seeded onto an empty saved list.
  */
-export function omitLeaveBehindDecisionsForListedLeagues<T extends { leagueId?: number | null }>(
+export function omitLeaveBehindDecisionsForListedLeagues<
+  T extends { leagueId?: number | null; decision?: string },
+>(
   decisions: T[],
   priorities: Array<{ leagueId: number }>,
+  leagues?: Record<number, Pick<PriorityLeagueShape, 'leagueType' | 'format'> | undefined>,
 ): T[] {
   const listed = new Set(priorities.map((priority) => priority.leagueId));
-  return decisions.filter((decision) => decision.leagueId == null || !listed.has(decision.leagueId));
+  return decisions.filter((decision) => {
+    if (decision.leagueId == null || !listed.has(decision.leagueId)) return true;
+    // In doubles leagues, a registrant may put their previous team on sabbatical
+    // and still register a different doubles team on their priority list.
+    if (decision.decision === 'sabbatical' && leagues) {
+      const league = leagues[decision.leagueId];
+      if (league?.leagueType === 'bring_your_own_team' && league?.format === 'doubles') {
+        return true;
+      }
+    }
+    return false;
+  });
 }
 
 export function omitLeaveBehindSelectionsForListedLeagues<
   T extends { leagueId?: number | null; selectionType: string },
->(selections: T[], priorities: Array<{ leagueId: number }>): T[] {
+>(
+  selections: T[],
+  priorities: Array<{ leagueId: number }>,
+  leagues?: Record<number, Pick<PriorityLeagueShape, 'leagueType' | 'format'> & { allowsSabbatical?: boolean }>,
+): T[] {
   const listed = new Set(priorities.map((priority) => priority.leagueId));
   return selections.filter((selection) => {
     if (selection.selectionType !== 'drop' && selection.selectionType !== 'sabbatical') return true;
-    return selection.leagueId == null || !listed.has(selection.leagueId);
+    if (selection.leagueId == null || !listed.has(selection.leagueId)) return true;
+    // In doubles leagues, a registrant may put their previous team on sabbatical
+    // and still register a different doubles team on their priority list.
+    if (selection.selectionType === 'sabbatical' && leagues) {
+      const league = leagues[selection.leagueId];
+      if (league?.leagueType === 'bring_your_own_team' && league?.format === 'doubles') {
+        return true;
+      }
+    }
+    return false;
   });
 }
 
@@ -165,6 +192,20 @@ export function priorityRosterIsComplete(
   const expectedSize = expectedByotRosterSize(league);
   if (expectedSize == null) return false;
   return countPriorityRoster(priority, registrantMemberId).total === expectedSize;
+}
+
+/** Whether a play-in entry has a valid roster (3 or 4 players for 4-person teams; 2 for doubles). */
+export function priorityRosterMeetsPlayInMinimum(
+  league: PriorityLeagueShape,
+  priority: PriorityRosterShape,
+  registrantMemberId?: number | null,
+): boolean {
+  if (!league.isPlayInBased) return true;
+  const expectedSize = expectedByotRosterSize(league);
+  if (expectedSize == null) return false;
+  const minSize = Math.min(MIN_PLAY_IN_ROSTER_SIZE, expectedSize);
+  const total = countPriorityRoster(priority, registrantMemberId).total;
+  return total >= minSize && total <= expectedSize;
 }
 
 /**
@@ -304,6 +345,11 @@ export type PriorityLabelCandidate = {
   /** Declared team is the full league team size. Always true for non-team leagues. */
   rosterComplete: boolean;
   /**
+   * Play-in entry meets the minimum roster size (3 or 4 players for teams, or
+   * already attached to an existing declared play-in team).
+   */
+  rosterMeetsPlayInMinimum?: boolean;
+  /**
    * Every declared BYOT player holds a return right for this league. Always true
    * for standard and play-in leagues. When the roster is incomplete, true means
    * everyone named so far is still returning.
@@ -333,6 +379,12 @@ export type PriorityLabelCandidate = {
    * to availability and payment waits.
    */
   isInstructional?: boolean;
+  /**
+   * Exempt from the maximum of two guaranteed league returns. A returning member
+   * can still claim a guaranteed return here (up to `desiredLeagueCount`) without
+   * consuming one of the two quota-limited return spots.
+   */
+  exemptFromReturnQuota?: boolean;
 };
 
 export type LabeledPriorityEntry = PriorityLabelCandidate & {
@@ -345,6 +397,8 @@ export type PriorityLabelResult = {
   guaranteeBudget: number;
   entries: LabeledPriorityEntry[];
   guaranteedCount: number;
+  /** Guaranteed entries that count toward `MAX_PROTECTED_CLAIMS` (excludes `exemptFromReturnQuota` leagues). */
+  quotaGuaranteedCount: number;
   /** League fees the registrant is committed to today. */
   confirmedLeagueFeeMinor: number;
   /**
@@ -506,8 +560,11 @@ function labelInstructionalByVacancies(entry: LabeledPriorityEntry): void {
 function labelOpenRegistrationEntries(entries: LabeledPriorityEntry[]): void {
   for (const entry of entries) {
     entry.guaranteed = false;
-    if (entry.isPlayInBased && !entry.rosterComplete) {
-      entry.label = 'awaiting_roster_entry';
+    if (entry.isPlayInBased) {
+      entry.label =
+        (entry.rosterMeetsPlayInMinimum ?? entry.rosterComplete)
+          ? 'play_in_rules_dependent'
+          : 'awaiting_roster_entry';
       continue;
     }
     entry.label = 'subject_to_availability';
@@ -526,13 +583,23 @@ export function labelPriorityEntries(input: {
     .map((candidate) => ({ ...candidate, label: 'subject_to_availability' as const, guaranteed: false }));
 
   let granted = 0;
+  let quotaGranted = 0;
 
   if (input.mode === 'open') {
     labelOpenRegistrationEntries(entries);
   } else {
+    let exemptAbove = 0;
     for (const entry of entries) {
-      if (entry.priorityRank > MAX_PROTECTED_CLAIMS) break;
-      if (granted >= budget) break;
+      if (granted >= desiredLeagueCount) break;
+      const isExempt = entry.exemptFromReturnQuota === true;
+      const quotaRank = entry.priorityRank - exemptAbove;
+      if (isExempt) {
+        exemptAbove += 1;
+      } else {
+        if (quotaRank > MAX_PROTECTED_CLAIMS) continue;
+        if (quotaGranted >= budget) continue;
+      }
+      if (entry.isPlayInBased) continue;
       if (!entry.hasReturnRight) continue;
       if (!entry.rosterComplete) {
         // Still a return right — just waiting on an all-returning declared team.
@@ -545,42 +612,53 @@ export function labelPriorityEntries(input: {
       entry.label = 'guaranteed_return';
       entry.guaranteed = true;
       granted += 1;
+      if (!isExempt) quotaGranted += 1;
     }
 
-    if (granted < MAX_PROTECTED_CLAIMS) {
+    if (quotaGranted < budget && granted < desiredLeagueCount) {
       for (const entry of entries) {
-        if (entry.priorityRank <= MAX_PROTECTED_CLAIMS) continue;
-        if (granted >= budget) break;
+        if (entry.guaranteed) continue;
+        if (granted >= desiredLeagueCount) break;
+        if (quotaGranted >= budget) break;
+        if (entry.exemptFromReturnQuota === true) continue;
         if (!entry.hasReturnRight || !entry.rosterComplete || !entry.rosterAllReturning) continue;
         if (entry.isPlayInBased) continue;
         entry.label = 'guaranteed_fallback';
         entry.guaranteed = true;
         granted += 1;
+        quotaGranted += 1;
       }
     }
 
     for (const entry of entries) {
       if (entry.guaranteed) continue;
       if (entry.label === 'awaiting_roster_entry') continue;
-      // Play-in teams with an incomplete declared roster are still assembling —
-      // same awaiting chip as an incomplete returning BYOT team.
-      if (entry.isPlayInBased && !entry.rosterComplete) {
-        entry.label = 'awaiting_roster_entry';
+      // Play-in entries are never guaranteed at registration time. Valid rosters
+      // (3 or 4 players) show "Entry depends on Tuesday League Rules"; shorter
+      // rosters await more teammates.
+      if (entry.isPlayInBased) {
+        entry.label =
+          (entry.rosterMeetsPlayInMinimum ?? entry.rosterComplete)
+            ? 'play_in_rules_dependent'
+            : 'awaiting_roster_entry';
         continue;
       }
       if (entry.isInstructional) {
         labelInstructionalByVacancies(entry);
         continue;
       }
-      // Waitlists fill protected spots. Count guarantees above this leftover,
-      // not later fallbacks: a rank-3 waitlist above a rank-4 fallback is still
-      // switching into a higher league. Once two spots above are guaranteed,
-      // ranks below that are subject to availability even when the league has
-      // a waitlist.
-      const guaranteesAbove = entries.filter(
-        (other) => other.guaranteed && other.priorityRank < entry.priorityRank,
+      // Waitlists fill protected spots. Count quota-counting guarantees above this
+      // leftover, not later fallbacks or quota-exempt leagues: a rank-3 waitlist
+      // above a rank-4 fallback is still switching into a higher league. Once two
+      // quota-counting spots above are guaranteed, ranks below that are subject to
+      // availability even when the league has a waitlist.
+      const quotaGuaranteesAbove = entries.filter(
+        (other) =>
+          other.guaranteed &&
+          other.exemptFromReturnQuota !== true &&
+          other.priorityRank < entry.priorityRank,
       ).length;
-      const waitlistToFillProtectedSpots = entry.allowsWaitlist && guaranteesAbove < MAX_PROTECTED_CLAIMS;
+      const waitlistToFillProtectedSpots = entry.allowsWaitlist && quotaGuaranteesAbove < MAX_PROTECTED_CLAIMS;
       entry.label = waitlistToFillProtectedSpots ? 'waitlisted' : 'subject_to_availability';
     }
   }
@@ -606,6 +684,7 @@ export function labelPriorityEntries(input: {
     guaranteeBudget: budget,
     entries,
     guaranteedCount: granted,
+    quotaGuaranteedCount: quotaGranted,
     confirmedLeagueFeeMinor,
     maximumLeagueFeeMinor,
   };

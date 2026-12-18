@@ -48,7 +48,7 @@ const createTeamBodySchema = z.object({
 const updateTeamBodySchema = z.object({
   name: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
-  status: z.enum(['pending', 'withdrawn']).optional(),
+  status: z.enum(['pending', 'playdown', 'withdrawn']).optional(),
   members: z.array(teamMemberInputSchema).min(1).optional(),
 });
 

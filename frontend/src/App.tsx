@@ -133,6 +133,7 @@ const AdminEventScorekeeper = lazyRoute(() => import('./pages/admin/AdminEventSc
 const AdminRegistrationRoute = lazyRoute(() => import('./pages/admin/AdminRegistrationRoute'));
 const WaitlistsPage = lazyRoute(() => import('./pages/WaitlistsPage'));
 const AdminWaitlists = lazyRoute(() => import('./pages/admin/AdminWaitlists'));
+const WaitlistAuditHistoryPage = lazyRoute(() => import('./pages/admin/WaitlistAuditHistoryPage'));
 const PublicLeaguesPage = lazyRoute(() => import('./pages/PublicLeaguesPage'));
 const PublicEventsPage = lazyRoute(() => import('./pages/PublicEventsPage'));
 const PublicSearchPage = lazyRoute(() => import('./pages/PublicSearchPage'));
@@ -858,6 +859,14 @@ function App() {
                         element={
                           <ProtectedRoute>
                             <WaitlistsPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/waitlists/:waitlistId/history"
+                        element={
+                          <ProtectedRoute>
+                            <WaitlistAuditHistoryPage />
                           </ProtectedRoute>
                         }
                       />

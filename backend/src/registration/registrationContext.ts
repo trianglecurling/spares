@@ -45,6 +45,8 @@ export type LeagueConfig = {
   isPlayInBased: boolean;
   /** When true, Junior Recreational membership places registrants on this roster. */
   isJuniorRecreational?: boolean;
+  /** When true, returning members get a guaranteed return without counting toward the 2-league return quota. */
+  exemptFromReturnQuota?: boolean;
   allowsSabbatical: boolean;
   predecessorLeagueId?: number | null;
   successorLeagueId?: number | null;
@@ -78,6 +80,16 @@ export type LeaguePriorityInput = {
 
 export type ExistingSabbatical = {
   id: number;
+  /** Member who registered/owns the sabbatical row. */
+  memberId?: number;
+  /** Doubles teammate sharing this team sabbatical (null/undefined for individual sabbaticals). */
+  partnerMemberId?: number | null;
+  /** Name of the doubles teammate (the other partner relative to the registrant), when known. */
+  partnerName?: string | null;
+  /** Name of the member who created the sabbatical row, when known. */
+  registeredByName?: string | null;
+  /** Registration ID that created or extended this sabbatical row, if registered online. */
+  sourceRegistrationId?: number | null;
   originalLeagueId: number;
   currentLeagueId: number;
   firstSabbaticalLeagueId: number;
@@ -136,18 +148,22 @@ export type PlayInCommittedOtherMemberTeam = {
   };
 };
 
-/** Play-in (TLINE) entry state for a play-in based league the registrant selected. */
+/** Play-in entry state for a play-in based league in the session. */
 export type PlayInEntryContext = {
   /** The registrant is already listed on a declared entry team for this league. */
   onExistingTeam: boolean;
   existingTeamId?: number | null;
+  /** Account-linked members on the registrant's existing entry team, when present. */
+  existingTeamMemberIds?: number[];
+  /** Pending free-text names on the registrant's existing entry team, when present. */
+  existingTeamPendingNames?: string[];
   /** Members (other than the registrant) already committed to other active entry teams. */
   committedOtherMemberIds: number[];
   /** Full roster for each committed other member, used to allow joining incomplete teams. */
   committedOtherMemberTeams?: PlayInCommittedOtherMemberTeam[];
   /** Expected roster size for this play-in league. */
   teamSize?: number | null;
-  /** The registrant's declared/drafted team is pessimistically guaranteed auto entry. */
+  /** Play-in entry is never guaranteed at registration time. */
   guaranteed: boolean;
 };
 
@@ -163,6 +179,8 @@ export type ByotDeclaredTeamContext = {
 };
 
 export type RegistrationContext = {
+  /** ID of the registration currently being edited/evaluated, when known. */
+  currentRegistrationId?: number | null;
   /** How many leagues the registrant wants to play in, 1..MAX_DESIRED_LEAGUE_COUNT. */
   desiredLeagueCount?: number | null;
   /** Returning-member replacement name tags: 0 declined, 1–3 purchased, null unanswered. */
@@ -213,6 +231,12 @@ export type RegistrationContext = {
    * Used to decide whether a declared BYOT roster earns a guaranteed return.
    */
   returnEligibleMemberIdsByLeagueId?: Record<number, number[]>;
+  /**
+   * For each doubles league id, the registrant's prior-session doubles partner
+   * (or continuing sabbatical partner), used to label team sabbaticals and
+   * prevent re-registering the same pair while on sabbatical.
+   */
+  priorDoublesPartnerByLeagueId?: Record<number, { memberId: number; name: string | null }>;
   existingSabbaticals: ExistingSabbatical[];
   existingWaitlistEntries: ExistingWaitlistEntry[];
   leagues: Record<number, LeagueConfig>;

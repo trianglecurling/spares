@@ -6875,6 +6875,7 @@ export interface paths {
                             waitlistId: null | number;
                             isPlayInBased: boolean;
                             isJuniorRecreational: boolean;
+                            exemptFromReturnQuota: boolean;
                             playInSpotCount?: number;
                             allowsSabbatical: boolean;
                             allowsDropIns: boolean;
@@ -6883,6 +6884,7 @@ export interface paths {
                             predecessorLeagueId: null | number;
                             successorLeagueId: null | number;
                             publicNotes: null | string;
+                            additionalRulesUrl: null | string;
                             /** @enum {string} */
                             teamFormation: "coordinator" | "skips_draft";
                             drawDurationMinutes: number;
@@ -6980,6 +6982,7 @@ export interface paths {
                             waitlistId: null | number;
                             isPlayInBased: boolean;
                             isJuniorRecreational: boolean;
+                            exemptFromReturnQuota: boolean;
                             playInSpotCount?: number;
                             allowsSabbatical: boolean;
                             allowsDropIns: boolean;
@@ -6988,6 +6991,7 @@ export interface paths {
                             predecessorLeagueId: null | number;
                             successorLeagueId: null | number;
                             publicNotes: null | string;
+                            additionalRulesUrl: null | string;
                             /** @enum {string} */
                             teamFormation: "coordinator" | "skips_draft";
                             drawDurationMinutes: number;
@@ -7111,6 +7115,7 @@ export interface paths {
                                 waitlistId: null | number;
                                 isPlayInBased: boolean;
                                 isJuniorRecreational: boolean;
+                                exemptFromReturnQuota: boolean;
                                 playInSpotCount?: number;
                                 allowsSabbatical: boolean;
                                 allowsDropIns: boolean;
@@ -7119,6 +7124,7 @@ export interface paths {
                                 predecessorLeagueId: null | number;
                                 successorLeagueId: null | number;
                                 publicNotes: null | string;
+                                additionalRulesUrl: null | string;
                                 /** @enum {string} */
                                 teamFormation: "coordinator" | "skips_draft";
                                 drawDurationMinutes: number;
@@ -7219,6 +7225,7 @@ export interface paths {
                         allowsWaitlist?: boolean;
                         isPlayInBased?: boolean;
                         isJuniorRecreational?: boolean;
+                        exemptFromReturnQuota?: boolean;
                         playInSpotCount?: number;
                         allowsSabbatical?: boolean;
                         allowsDropIns?: boolean;
@@ -7226,6 +7233,7 @@ export interface paths {
                         predecessorLeagueId?: number | null;
                         successorLeagueId?: number | null;
                         publicNotes?: string | null;
+                        additionalRulesUrl?: string | null;
                         /** @enum {string} */
                         teamFormation?: "coordinator" | "skips_draft";
                         drawDurationMinutes?: number;
@@ -7273,6 +7281,7 @@ export interface paths {
                             waitlistId: null | number;
                             isPlayInBased: boolean;
                             isJuniorRecreational: boolean;
+                            exemptFromReturnQuota: boolean;
                             playInSpotCount?: number;
                             allowsSabbatical: boolean;
                             allowsDropIns: boolean;
@@ -7281,6 +7290,7 @@ export interface paths {
                             predecessorLeagueId: null | number;
                             successorLeagueId: null | number;
                             publicNotes: null | string;
+                            additionalRulesUrl: null | string;
                             /** @enum {string} */
                             teamFormation: "coordinator" | "skips_draft";
                             drawDurationMinutes: number;
@@ -7425,6 +7435,7 @@ export interface paths {
                                 waitlistId: null | number;
                                 isPlayInBased: boolean;
                                 isJuniorRecreational: boolean;
+                                exemptFromReturnQuota: boolean;
                                 playInSpotCount?: number;
                                 allowsSabbatical: boolean;
                                 allowsDropIns: boolean;
@@ -7433,6 +7444,7 @@ export interface paths {
                                 predecessorLeagueId: null | number;
                                 successorLeagueId: null | number;
                                 publicNotes: null | string;
+                                additionalRulesUrl: null | string;
                                 /** @enum {string} */
                                 teamFormation: "coordinator" | "skips_draft";
                                 drawDurationMinutes: number;
@@ -8447,6 +8459,8 @@ export interface paths {
                         "application/json": {
                             id: number;
                             memberId: number;
+                            partnerMemberId?: null | number;
+                            partnerName?: null | string;
                             name: string;
                             email: null | string;
                             parentEmail: null | string;
@@ -8476,6 +8490,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         memberId: number;
+                        partnerMemberId?: number | null;
                         reason: string;
                     };
                 };
@@ -8491,6 +8506,7 @@ export interface paths {
                             id: number;
                             leagueId: number;
                             memberId: number;
+                            partnerMemberId?: null | number;
                         };
                     };
                 };
@@ -22937,6 +22953,41 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/waitlists/{waitlistId}/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    waitlistId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;

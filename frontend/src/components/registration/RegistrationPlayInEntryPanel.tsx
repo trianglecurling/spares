@@ -149,7 +149,7 @@ export function RegistrationPlayInExistingTeamNotice({
         ))}
       </ul>
       <p className="mt-3">
-        Not your team? Contact{' '}
+        If you continue, you will register for {leagueName} with this team. If this is a mistake, contact{' '}
         <a className="font-medium underline" href={`mailto:${MEMBERSHIP_CONTACT_EMAIL}`}>
           {MEMBERSHIP_CONTACT_EMAIL}
         </a>{' '}

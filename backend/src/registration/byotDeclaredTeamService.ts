@@ -1,6 +1,7 @@
-import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import { expectedByotRosterSize, priorityHasLinkedMemberRoster } from './leaguePriorityRules.js';
+import { filterPriorSessionTeamMembers } from './leagueEntryService.js';
 import type {
   ByotDeclaredTeamContext,
   LeagueConfig,
@@ -48,6 +49,17 @@ export type ByotDeclaredTeamSummary = {
     id: number;
     name: string | null;
     createdByName: string | null;
+    members: ByotDeclaredTeamMember[];
+  } | null;
+  /**
+   * The registrant's team from the predecessor session's league_teams (or prior
+   * declared roster), used to pre-populate the roster when nobody on the team
+   * has declared a team yet this session. Excludes teammates already committed
+   * to another team this session.
+   */
+  priorSessionTeam?: {
+    id: number;
+    name: string | null;
     members: ByotDeclaredTeamMember[];
   } | null;
   committedOtherMemberIds: number[];
@@ -134,6 +146,7 @@ export async function buildByotDeclaredTeamSummaries(input: {
   memberId: number | null;
   registrationId?: number | null;
   leagues: Record<number, LeagueConfig>;
+  excludePriorSessionTeamLeagueIds?: ReadonlySet<number>;
 }): Promise<Record<number, ByotDeclaredTeamSummary>> {
   const byotLeagues = Object.values(input.leagues).filter(
     (league) => league.leagueType === 'bring_your_own_team' && league.isPlayInBased !== true,
@@ -177,6 +190,18 @@ export async function buildByotDeclaredTeamSummaries(input: {
         });
       }
     }
+    const priorSessionTeam =
+      !existing &&
+      memberId != null &&
+      league.predecessorLeagueId != null &&
+      !input.excludePriorSessionTeamLeagueIds?.has(league.id)
+        ? await loadPriorSessionByotTeam({
+            predecessorLeagueId: league.predecessorLeagueId,
+            memberId,
+            committedOtherMemberIds: committedOtherMemberIdSet,
+            teamSize: teamSize > 0 ? teamSize : 2,
+          })
+        : null;
     summaries[league.id] = {
       leagueId: league.id,
       teamSize,
@@ -189,11 +214,134 @@ export async function buildByotDeclaredTeamSummaries(input: {
             members: existing.members,
           }
         : null,
+      priorSessionTeam,
       committedOtherMemberIds: [...committedOtherMemberIdSet],
       committedOtherMemberTeams,
     };
   }
   return summaries;
+}
+
+async function loadPriorSessionByotTeam(input: {
+  predecessorLeagueId: number;
+  memberId: number;
+  committedOtherMemberIds: ReadonlySet<number>;
+  teamSize: number;
+}): Promise<NonNullable<ByotDeclaredTeamSummary['priorSessionTeam']> | null> {
+  const { db, schema } = getDrizzleDb();
+  const [priorTeam] = await db
+    .select({
+      id: schema.leagueTeams.id,
+      name: schema.leagueTeams.name,
+    })
+    .from(schema.teamMembers)
+    .innerJoin(schema.leagueTeams, eq(schema.teamMembers.team_id, schema.leagueTeams.id))
+    .where(
+      and(
+        eq(schema.leagueTeams.league_id, input.predecessorLeagueId),
+        eq(schema.teamMembers.member_id, input.memberId),
+      ),
+    )
+    .orderBy(desc(schema.teamMembers.id))
+    .limit(1);
+
+  if (priorTeam) {
+    const memberRows = await db
+      .select({
+        memberId: schema.teamMembers.member_id,
+        name: schema.members.name,
+        firstName: schema.members.first_name,
+        lastName: schema.members.last_name,
+        email: schema.members.email,
+      })
+      .from(schema.teamMembers)
+      .innerJoin(schema.members, eq(schema.teamMembers.member_id, schema.members.id))
+      .where(eq(schema.teamMembers.team_id, priorTeam.id))
+      .orderBy(asc(schema.teamMembers.id));
+
+    const members = filterPriorSessionTeamMembers({
+      members: memberRows.map((row) => {
+        const fromParts = [row.firstName, row.lastName].filter(Boolean).join(' ').trim();
+        return {
+          memberId: Number(row.memberId),
+          memberName: (fromParts || row.name || row.email || `Member #${row.memberId}`).trim(),
+        };
+      }),
+      registrantMemberId: input.memberId,
+      committedOtherMemberIds: input.committedOtherMemberIds,
+      teamSize: input.teamSize,
+    });
+    if (members.length > 0) {
+      return {
+        id: Number(priorTeam.id),
+        name: priorTeam.name ?? null,
+        members,
+      };
+    }
+  }
+
+  // Fallback when teams were declared during the prior session's registration but
+  // not yet materialized into league_teams rows.
+  const priorDeclaredTeams = await loadTeamsFromSubmittedPriorities({
+    leagueId: input.predecessorLeagueId,
+    excludeRegistrationId: null,
+  });
+  const matchingDeclared = priorDeclaredTeams.find((team) =>
+    team.members.some((member) => member.memberId === input.memberId),
+  );
+  if (!matchingDeclared) return null;
+  const linkedMembers = matchingDeclared.members
+    .filter((member): member is ByotDeclaredTeamMember & { memberId: number } => member.memberId != null)
+    .map((member) => ({
+      memberId: member.memberId,
+      memberName: member.memberName ?? `Member #${member.memberId}`,
+    }));
+  const filtered = filterPriorSessionTeamMembers({
+    members: linkedMembers,
+    registrantMemberId: input.memberId,
+    committedOtherMemberIds: input.committedOtherMemberIds,
+    teamSize: input.teamSize,
+  });
+  if (filtered.length === 0) return null;
+  return {
+    id: matchingDeclared.id,
+    name: null,
+    members: filtered,
+  };
+}
+
+/**
+ * Resolves the registrant's prior-session doubles partner for each doubles
+ * league in the catalog (from predecessor league_teams or prior submitted
+ * priorities). Used to associate team sabbaticals with both teammates.
+ */
+export async function loadPriorSessionDoublesPartnersByLeagueId(input: {
+  memberId: number;
+  leagues: Record<number, LeagueConfig>;
+}): Promise<Record<number, { memberId: number; name: string | null }>> {
+  const doublesLeagues = Object.values(input.leagues).filter(
+    (league) =>
+      league.leagueType === 'bring_your_own_team' &&
+      league.format === 'doubles' &&
+      league.predecessorLeagueId != null,
+  );
+  const result: Record<number, { memberId: number; name: string | null }> = {};
+  for (const league of doublesLeagues) {
+    const team = await loadPriorSessionByotTeam({
+      predecessorLeagueId: league.predecessorLeagueId!,
+      memberId: input.memberId,
+      committedOtherMemberIds: new Set(),
+      teamSize: 2,
+    });
+    const partner = team?.members.find((member) => member.memberId != null && member.memberId !== input.memberId);
+    if (partner?.memberId != null) {
+      result[league.id] = {
+        memberId: partner.memberId,
+        name: partner.memberName ?? null,
+      };
+    }
+  }
+  return result;
 }
 
 export async function loadDeclaredByotTeamsForLeague(input: {

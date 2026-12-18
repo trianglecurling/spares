@@ -26,6 +26,7 @@ import {
   priorityHasLinkedMemberRoster,
   priorityRosterAllReturning,
   priorityRosterIsComplete,
+  priorityRosterMeetsPlayInMinimum,
   omitLeaveBehindDecisionsForListedLeagues,
   type LabeledPriorityEntry,
   type LeaguePriorityGuaranteeLabel,
@@ -39,6 +40,7 @@ import type {
   RegistrationByotDeclaredTeamSummary,
   RegistrationLeagueEvaluation,
   RegistrationPlayInEntrySummary,
+  TeamSabbaticalAlreadyRegisteredSummary,
 } from './registrationViewEditShared';
 
 export {
@@ -60,6 +62,7 @@ export {
   priorityHasDeclaredRoster,
   priorityRosterAllReturning,
   priorityRosterIsComplete,
+  priorityRosterMeetsPlayInMinimum,
   overlayExistingByotTeamRoster,
   omitLeaveBehindDecisionsForListedLeagues,
 };
@@ -106,7 +109,9 @@ export type RegistrationLeagueCatalogPayload = {
    * live to decide whether a declared roster earns a guaranteed return.
    */
   returnEligibleMemberIdsByLeagueId?: Record<number, number[]>;
+  priorDoublesPartnerByLeagueId?: Record<number, { memberId: number; name: string | null }>;
   continuingSabbaticals?: ContinuingSabbaticalSummary[];
+  teamSabbaticalsAlreadyRegistered?: TeamSabbaticalAlreadyRegisteredSummary[];
   /** Session sabbatical fee used in the leave-league sabbatical option copy. */
   sabbaticalFeeMinor?: number;
   existingWaitlistEntries?: Array<{
@@ -117,6 +122,8 @@ export type RegistrationLeagueCatalogPayload = {
     queueTotal?: number | null;
   }>;
   basicIceFallbackInterest: boolean | null;
+  tuesdayBackupWaitlistId?: number | null;
+  currentTopWaitlistId?: number | null;
   collectBasicIceFallback: boolean;
   playInEntry?: Record<number, RegistrationPlayInEntrySummary>;
   byotEntry?: Record<number, RegistrationByotDeclaredTeamSummary>;
@@ -128,7 +135,104 @@ export type LeaguePrioritySavePayload = {
   priorities: LeaguePriorityInput[];
   priorLeagueDecisions: PriorLeagueDecision[];
   basicIceFallbackInterest?: boolean | null;
+  tuesdayBackupWaitlistId?: number | null;
 };
+
+export type TuesdayBackupWaitlistOption = {
+  waitlistId: number;
+  leagueId: number;
+  leagueName: string;
+  isExisting: boolean;
+  isCurrentTop: boolean;
+  isByot: boolean;
+  position: number | null;
+  queueTotal: number | null;
+};
+
+/**
+ * Eligible waitlists for the Tuesday Evening "Backup League Waitlist" picker.
+ * Excludes play-in leagues, Junior Recreational, leagues without a waitlist,
+ * leagues already confirmed on the priority list, and unjoined BYOT leagues
+ * (which require a team roster to join).
+ */
+export function tuesdayBackupWaitlistOptions(input: {
+  eligibleLeagues: LeagueCatalogItem[];
+  evaluation: PriorityLabelResult;
+  existingWaitlistEntries: RegistrationLeagueCatalogPayload['existingWaitlistEntries'];
+  currentTopWaitlistId?: number | null;
+}): TuesdayBackupWaitlistOption[] {
+  const confirmedLeagueIds = new Set(
+    input.evaluation.entries
+      .filter(
+        (entry) =>
+          entry.label === 'guaranteed_return' ||
+          entry.label === 'guaranteed_fallback' ||
+          entry.label === 'available',
+      )
+      .map((entry) => entry.leagueId),
+  );
+  const activeExistingByWaitlistId = new Map<
+    number,
+    NonNullable<RegistrationLeagueCatalogPayload['existingWaitlistEntries']>[number]
+  >();
+  for (const entry of input.existingWaitlistEntries ?? []) {
+    if (entry.status !== 'active') continue;
+    if (!activeExistingByWaitlistId.has(entry.waitlistId)) {
+      activeExistingByWaitlistId.set(entry.waitlistId, entry);
+    }
+  }
+
+  const seenWaitlistIds = new Set<number>();
+  const existingOptions: TuesdayBackupWaitlistOption[] = [];
+  const newOptions: TuesdayBackupWaitlistOption[] = [];
+
+  for (const league of input.eligibleLeagues) {
+    if (league.isPlayInBased === true || league.isJuniorRecreational === true) continue;
+    if (!league.allowsWaitlist || league.waitlistId == null) continue;
+    if (confirmedLeagueIds.has(league.id)) continue;
+    if (seenWaitlistIds.has(league.waitlistId)) continue;
+
+    const existing = activeExistingByWaitlistId.get(league.waitlistId);
+    const isByot = league.leagueType === 'bring_your_own_team';
+    if (isByot && !existing) continue;
+
+    seenWaitlistIds.add(league.waitlistId);
+    const option: TuesdayBackupWaitlistOption = {
+      waitlistId: league.waitlistId,
+      leagueId: league.id,
+      leagueName: league.name,
+      isExisting: Boolean(existing),
+      isCurrentTop: input.currentTopWaitlistId != null && league.waitlistId === input.currentTopWaitlistId,
+      isByot,
+      position: existing?.position ?? null,
+      queueTotal: existing?.queueTotal ?? null,
+    };
+    if (option.isExisting) {
+      existingOptions.push(option);
+    } else {
+      newOptions.push(option);
+    }
+  }
+
+  existingOptions.sort((a, b) => Number(b.isCurrentTop) - Number(a.isCurrentTop));
+  return [...existingOptions, ...newOptions];
+}
+
+export function initialTuesdayBackupWaitlistId(input: {
+  savedWaitlistId?: number | null;
+  currentTopWaitlistId?: number | null;
+  options: TuesdayBackupWaitlistOption[];
+}): number | null {
+  const validIds = new Set(input.options.map((option) => option.waitlistId));
+  if (input.savedWaitlistId != null && validIds.has(input.savedWaitlistId)) {
+    return input.savedWaitlistId;
+  }
+  if (input.currentTopWaitlistId != null && validIds.has(input.currentTopWaitlistId)) {
+    return input.currentTopWaitlistId;
+  }
+  const firstExisting = input.options.find((option) => option.isExisting);
+  return firstExisting?.waitlistId ?? null;
+}
 
 export function leagueById(leagues: LeagueCatalogItem[]): Record<number, LeagueCatalogItem | undefined> {
   return Object.fromEntries(leagues.map((league) => [league.id, league]));
@@ -139,20 +243,32 @@ export function isFreeLeague(league: Pick<LeagueCatalogItem, 'registrationFeeMin
   return (league?.registrationFeeMinor ?? 0) === 0;
 }
 
-/** Standard leagues that allow a sabbatical. Bring-your-own-team leagues never do. */
+/** Standard and doubles leagues that allow a sabbatical. Four-person BYOT leagues never do. */
 export function isSabbaticalEligibleLeague(
-  league: Pick<LeagueCatalogItem, 'allowsSabbatical' | 'leagueType' | 'isJuniorRecreational'> | undefined,
+  league: Pick<LeagueCatalogItem, 'allowsSabbatical' | 'leagueType' | 'format' | 'isJuniorRecreational'> | undefined,
 ): boolean {
   return (
     league?.allowsSabbatical === true &&
-    league.leagueType !== 'bring_your_own_team' &&
+    (league.leagueType !== 'bring_your_own_team' || league.format === 'doubles') &&
     league.isJuniorRecreational !== true
+  );
+}
+
+export function isDoublesTeamSabbaticalLeague(
+  league: Pick<LeagueCatalogItem, 'allowsSabbatical' | 'leagueType' | 'format'> | undefined,
+): boolean {
+  return (
+    league?.allowsSabbatical === true &&
+    league.leagueType === 'bring_your_own_team' &&
+    league.format === 'doubles'
   );
 }
 
 export type PriorityListOptions = {
   /** When true, paid leagues cannot be seeded, merged, or kept on the list. */
   freeLeaguesOnly?: boolean;
+  /** Registering curler's member id, omitted when pre-filling team rosters. */
+  registrantMemberId?: number | null;
 };
 
 function isSelectablePriorityLeague(league: LeagueCatalogItem): boolean {
@@ -181,23 +297,30 @@ export function filterPrioritiesToAllowedLeagues(
 
 /**
  * Mirrors `hasReturnRight` on the server. A standard league's return right is
- * decided by prior participation or a sabbatical, which the catalog resolves; a
- * play-in league's also requires a full declared team over the TLINE bar.
+ * decided by prior participation or a sabbatical; play-in leagues are never
+ * guaranteed at registration time.
  */
 export function hasReturnRight(input: {
   league: LeagueCatalogItem | undefined;
   priority: LeaguePriorityInput;
   returnRightLeagueIds: ReadonlySet<number>;
   playInEntry?: Record<number, RegistrationPlayInEntrySummary>;
+  priorLeagueDecisions?: PriorLeagueDecision[];
+  teamSabbaticalLeagueIds?: ReadonlySet<number>;
   registrantMemberId: number | null;
   registrationState?: PriorityLabelMode | 'closed';
 }): boolean {
-  const { league, priority } = input;
+  const { league } = input;
   if (!league) return false;
+  if (league.isPlayInBased === true) return false;
   if (input.registrationState != null && input.registrationState !== 'priority') return false;
-  if (league.isPlayInBased === true) {
-    if (!input.playInEntry?.[league.id]?.guaranteed) return false;
-    return priorityRosterIsComplete(league, priority, input.registrantMemberId);
+  if (isDoublesTeamSabbaticalLeague(league)) {
+    const hasCurrentSessionTeamSabbatical =
+      input.teamSabbaticalLeagueIds?.has(league.id) === true ||
+      (input.priorLeagueDecisions ?? []).some(
+        (decision) => decision.leagueId === league.id && decision.decision === 'sabbatical',
+      );
+    if (hasCurrentSessionTeamSabbatical) return false;
   }
   return input.returnRightLeagueIds.has(league.id);
 }
@@ -211,11 +334,15 @@ export function evaluatePriorityList(input: {
   playInEntry?: Record<number, RegistrationPlayInEntrySummary>;
   byotEntry?: Record<number, RegistrationByotDeclaredTeamSummary>;
   priorLeagueDecisions: PriorLeagueDecision[];
+  teamSabbaticalsAlreadyRegistered?: TeamSabbaticalAlreadyRegisteredSummary[];
   registrantMemberId: number | null;
   registrationState?: PriorityLabelMode | 'closed';
 }): PriorityLabelResult {
   const leagues = leagueById(input.leagues);
   const returnRightLeagueIds = new Set(input.returnRightLeagueIds);
+  const teamSabbaticalLeagueIds = new Set(
+    (input.teamSabbaticalsAlreadyRegistered ?? []).map((entry) => entry.leagueId),
+  );
   const candidates: PriorityLabelCandidate[] = input.priorities.map((priority) => {
     const league = leagues[priority.leagueId];
     const labeledRoster = overlayExistingByotTeamRoster(
@@ -228,6 +355,8 @@ export function evaluatePriorityList(input: {
       priority,
       returnRightLeagueIds,
       playInEntry: input.playInEntry,
+      priorLeagueDecisions: input.priorLeagueDecisions,
+      teamSabbaticalLeagueIds,
       registrantMemberId: input.registrantMemberId,
       registrationState: input.registrationState,
     });
@@ -235,20 +364,26 @@ export function evaluatePriorityList(input: {
     if (hasRight && input.registrantMemberId != null) {
       returnEligibleMemberIds.add(input.registrantMemberId);
     }
+    const onExistingPlayInTeam =
+      league?.isPlayInBased === true && input.playInEntry?.[priority.leagueId]?.onExistingTeam === true;
     return {
       leagueId: priority.leagueId,
       priorityRank: priority.priorityRank,
       hasReturnRight: hasRight,
       rosterComplete: league ? priorityRosterIsComplete(league, labeledRoster, input.registrantMemberId) : false,
+      rosterMeetsPlayInMinimum: league
+        ? onExistingPlayInTeam || priorityRosterMeetsPlayInMinimum(league, labeledRoster, input.registrantMemberId)
+        : false,
       rosterAllReturning: league
         ? priorityRosterAllReturning(league, labeledRoster, returnEligibleMemberIds, input.registrantMemberId)
         : false,
       feeMinor: league?.registrationFeeMinor ?? 0,
       allowsWaitlist: league?.allowsWaitlist === true,
       isPlayInBased: league?.isPlayInBased === true,
+      exemptFromReturnQuota: league?.exemptFromReturnQuota === true,
       hasVacancies: leagueHasVacancies(league),
       hasTemporaryFillVacancy: leagueHasTemporaryFillVacancy(league),
-      playInGuaranteed: league?.isPlayInBased === true && input.playInEntry?.[priority.leagueId]?.guaranteed === true,
+      playInGuaranteed: false,
       isInstructional: league?.format === 'instructional',
     };
   });
@@ -282,17 +417,21 @@ export function seedPriorityList(
   const priorSeasonLeagueIds = allowed
     ? payload.priorSeasonLeagueIds.filter((leagueId) => allowed.has(leagueId))
     : payload.priorSeasonLeagueIds;
-  return mergeExistingPlayInTeamLeagues(
-    mergeActiveWaitlistLeagues(
-      normalizePriorityOrder(
-        priorSeasonLeagueIds.map((leagueId, index) => ({ leagueId, priorityRank: index + 1 })),
-        payload.leagues,
+  return applyPriorSessionPlayInTeamRosters(
+    mergeExistingPlayInTeamLeagues(
+      mergeActiveWaitlistLeagues(
+        normalizePriorityOrder(
+          priorSeasonLeagueIds.map((leagueId, index) => ({ leagueId, priorityRank: index + 1 })),
+          payload.leagues,
+        ),
+        payload,
+        options,
       ),
       payload,
       options,
     ),
     payload,
-    options,
+    options?.registrantMemberId,
   );
 }
 
@@ -313,10 +452,14 @@ export function hydratePriorityList(
     const source = allowed
       ? payload.priorities.filter((priority) => allowed.has(priority.leagueId))
       : payload.priorities;
-    return mergeExistingPlayInTeamLeagues(
-      normalizePriorityOrder(source, payload.leagues),
+    return applyPriorSessionPlayInTeamRosters(
+      mergeExistingPlayInTeamLeagues(
+        normalizePriorityOrder(source, payload.leagues),
+        payload,
+        options,
+      ),
       payload,
-      options,
+      options?.registrantMemberId,
     );
   }
   const source = payload.priorSeasonLeagueIds.map((leagueId, index) => ({
@@ -327,10 +470,14 @@ export function hydratePriorityList(
     allowed ? source.filter((priority) => allowed.has(priority.leagueId)) : source,
     payload.leagues,
   );
-  return mergeExistingPlayInTeamLeagues(
-    mergeActiveWaitlistLeagues(base, payload, options),
+  return applyPriorSessionPlayInTeamRosters(
+    mergeExistingPlayInTeamLeagues(
+      mergeActiveWaitlistLeagues(base, payload, options),
+      payload,
+      options,
+    ),
     payload,
-    options,
+    options?.registrantMemberId,
   );
 }
 
@@ -476,6 +623,31 @@ export function applyExistingPlayInTeamRosterIfEmpty(
     if (priorityHasLinkedMemberRoster(priority)) return priority;
     return { ...priority, ...priorityRosterFromPlayInTeamMembers(team.members, registeringMemberId) };
   });
+}
+
+/**
+ * Pre-fills empty play-in and BYOT (e.g. Doubles) league rosters with the
+ * registrant's team from the prior session when nobody on that team has
+ * declared a team yet this session. Existing declared teams and
+ * already-populated rosters are left untouched.
+ */
+export function applyPriorSessionPlayInTeamRosters(
+  priorities: LeaguePriorityInput[],
+  payload: RegistrationLeagueCatalogPayload,
+  registeringMemberId?: number | null,
+): LeaguePriorityInput[] {
+  let changed = false;
+  const next = priorities.map((priority) => {
+    const summary = payload.playInEntry?.[priority.leagueId] ?? payload.byotEntry?.[priority.leagueId];
+    if (!summary || summary.onExistingTeam || !summary.priorSessionTeam) return priority;
+    if (summary.priorSessionTeam.members.length === 0) return priority;
+    if (priorityHasDeclaredRoster(priority)) return priority;
+    const prefill = priorityRosterFromPlayInTeamMembers(summary.priorSessionTeam.members, registeringMemberId);
+    if (prefill.teamRosterPlacements.length === 0 && !prefill.byotTeammateText) return priority;
+    changed = true;
+    return { ...priority, ...prefill };
+  });
+  return changed ? next : priorities;
 }
 
 /**
@@ -799,6 +971,9 @@ export type SabbaticalListEntry = {
   kind: 'indicated' | 'continuing';
   canExtend: boolean;
   extensionBlockedMessage: string | null;
+  partnerMemberId?: number | null;
+  partnerName?: string | null;
+  isDoublesTeam?: boolean;
   /**
    * Continuing rows keep radios selected: return (on priority list), sabbatical,
    * drop, or null when still undecided. Indicated rows are always sabbatical.
@@ -835,20 +1010,25 @@ export function sabbaticalListEntries(input: {
   priorities: LeaguePriorityInput[];
   leagues: LeagueCatalogItem[];
   defaultSabbaticalFeeMinor: number;
+  priorDoublesPartnerByLeagueId?: Record<number, { memberId: number; name: string | null }>;
 }): SabbaticalListEntry[] {
   const onPriority = new Set(input.priorities.map((priority) => priority.leagueId));
   const decisionByLeagueId = new Map(
     input.priorLeagueDecisions.map((decision) => [decision.leagueId, decision.decision]),
   );
-  const leagueNameById = new Map(input.leagues.map((league) => [league.id, league.name]));
+  const leagueMap = new Map(input.leagues.map((league) => [league.id, league]));
   const entries: SabbaticalListEntry[] = [];
   const seen = new Set<number>();
 
   for (const continuing of input.continuingSabbaticals) {
     seen.add(continuing.leagueId);
+    const league = leagueMap.get(continuing.leagueId);
+    const isDoublesTeam = isDoublesTeamSabbaticalLeague(league);
     const recorded = decisionByLeagueId.get(continuing.leagueId);
     let decision: SabbaticalListEntry['decision'] = null;
-    if (onPriority.has(continuing.leagueId)) {
+    if (isDoublesTeam && recorded === 'sabbatical') {
+      decision = 'sabbatical';
+    } else if (onPriority.has(continuing.leagueId)) {
       decision = 'return';
     } else if (recorded === 'sabbatical' || recorded === 'drop') {
       decision = recorded;
@@ -860,21 +1040,38 @@ export function sabbaticalListEntries(input: {
       kind: 'continuing',
       canExtend: continuing.canExtend,
       extensionBlockedMessage: continuing.extensionBlockedMessage,
+      ...(isDoublesTeam
+        ? {
+            partnerMemberId: continuing.partnerMemberId ?? null,
+            partnerName: continuing.partnerName ?? null,
+            isDoublesTeam: true,
+          }
+        : {}),
       decision,
     });
   }
 
   for (const prior of input.priorLeagueDecisions) {
     if (prior.decision !== 'sabbatical') continue;
-    if (onPriority.has(prior.leagueId) || seen.has(prior.leagueId)) continue;
+    const league = leagueMap.get(prior.leagueId);
+    const isDoublesTeam = isDoublesTeamSabbaticalLeague(league);
+    if ((!isDoublesTeam && onPriority.has(prior.leagueId)) || seen.has(prior.leagueId)) continue;
     seen.add(prior.leagueId);
+    const priorPartner = input.priorDoublesPartnerByLeagueId?.[prior.leagueId];
     entries.push({
       leagueId: prior.leagueId,
-      leagueName: leagueNameById.get(prior.leagueId) ?? 'League',
+      leagueName: league?.name ?? 'League',
       sabbaticalFeeMinor: input.defaultSabbaticalFeeMinor,
       kind: 'indicated',
       canExtend: true,
       extensionBlockedMessage: null,
+      ...(isDoublesTeam
+        ? {
+            partnerMemberId: priorPartner?.memberId ?? null,
+            partnerName: priorPartner?.name ?? null,
+            isDoublesTeam: true,
+          }
+        : {}),
       decision: 'sabbatical',
     });
   }
@@ -1066,7 +1263,7 @@ export function guaranteeChipClassName(label: LeaguePriorityGuaranteeLabel): str
   if (label === 'guaranteed_return' || label === 'available') return 'bg-emerald-100 text-emerald-900';
   if (label === 'temporary_spot_available') return 'bg-teal-100 text-teal-900';
   if (label === 'awaiting_roster_entry') return 'bg-yellow-100 text-yellow-900';
-  if (label === 'guaranteed_fallback') return 'bg-sky-100 text-sky-900';
+  if (label === 'guaranteed_fallback' || label === 'play_in_rules_dependent') return 'bg-sky-100 text-sky-900';
   if (label === 'waitlisted') return 'bg-amber-100 text-amber-900';
   if (label === 'superfluous') return 'bg-rose-100 text-rose-900';
   return 'bg-gray-100 text-gray-800';

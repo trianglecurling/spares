@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PublicLayout from '../components/PublicLayout';
 import PublicStateCard from '../components/PublicStateCard';
@@ -9,6 +9,7 @@ type PublicLeagueRow = {
   id: number;
   name: string;
   leagueTypeText: string;
+  additionalRulesUrl: string | null;
   capacityText: string;
   datesText: string;
   drawTimesText: string;
@@ -160,6 +161,7 @@ export default function PublicLeaguesPage() {
                   {data.leagues.map((league, index) => {
                     const headerColor = HEADER_COLORS[index % HEADER_COLORS.length];
                     const drawLabel = league.drawTimesText.includes(' and ') ? 'Draw times' : 'Draw time';
+                    const rulesHref = additionalRulesHref(league.additionalRulesUrl);
                     return (
                       <table key={league.id} className="w-full border-collapse border border-gray-300">
                         <tbody>
@@ -171,7 +173,20 @@ export default function PublicLeaguesPage() {
                               {league.name}
                             </th>
                           </tr>
-                          <LeagueInfoRow label="League type" value={league.leagueTypeText} />
+                          <LeagueInfoRow
+                            label="League type"
+                            value={
+                              <>
+                                {league.leagueTypeText}
+                                {rulesHref ? (
+                                  <>
+                                    {' '}
+                                    <AdditionalRulesLink url={rulesHref} />
+                                  </>
+                                ) : null}
+                              </>
+                            }
+                          />
                           <LeagueInfoRow label="Capacity" value={league.capacityText} />
                           <LeagueInfoRow label="Dates" value={league.datesText} />
                           {league.drawTimesText ? (
@@ -198,7 +213,38 @@ export default function PublicLeaguesPage() {
   );
 }
 
-function LeagueInfoRow({ label, value }: { label: string; value: string }) {
+function additionalRulesHref(url: string | null): string | null {
+  if (!url || /[\u0000-\u001F\u007F\s]/.test(url)) return null;
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return url;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function AdditionalRulesLink({ url }: { url: string }) {
+  const href = additionalRulesHref(url);
+  if (!href) return null;
+  const className = 'text-primary-teal-link underline';
+  if (href.startsWith('/') && !href.startsWith('//')) {
+    return (
+      <Link to={href} className={className}>
+        Additional info/rules
+      </Link>
+    );
+  }
+  return (
+    <a href={href} className={className} target="_blank" rel="noreferrer">
+      Additional info/rules
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+function LeagueInfoRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <tr className="border-b border-gray-300">
       <td className="w-1/4 border-r border-gray-300 bg-gray-50 px-3 py-2 font-medium">{label}:</td>

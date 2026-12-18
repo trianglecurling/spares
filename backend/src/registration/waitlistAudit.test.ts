@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { formatWaitlistAuditSummary } from './waitlistAudit.js';
+import type { WaitlistAuditActionSqlite } from '../db/drizzle-schema.js';
+import {
+  WAITLIST_AUDIT_EVENT_TYPES,
+  formatWaitlistAuditSummary,
+  waitlistAuditActionsForEventType,
+  waitlistAuditEventTypeForAction,
+} from './waitlistAudit.js';
 
 describe('waitlist audit summaries', () => {
   test('entry_removed includes member name and queue position', () => {
@@ -55,6 +61,46 @@ describe('waitlist audit summaries', () => {
         toPosition: 5,
       })
     ).toBe('Jane Doe moved from position #2 to position #5 on the waitlist');
+  });
+
+  test('every audit action belongs to one filter type', () => {
+    const actions: WaitlistAuditActionSqlite[] = [
+      'entry_created',
+      'entry_removed',
+      'entry_reordered',
+      'entry_rolled_over',
+      'entry_converted_add_to_replace',
+      'entry_converted_replace_to_add',
+      'replacement_league_changed',
+      'offer_sent',
+      'offer_accepted',
+      'offer_declined',
+      'offer_cancelled',
+      'offer_expired_accepted',
+      'offer_expired_declined',
+      'decline_count_changed',
+      'entry_moved_to_bottom',
+      'entry_placed',
+      'staff_correction',
+      'offer_preference_changed',
+      'entry_preference_skipped',
+      'entry_priority_changed',
+      'waitlist_frozen',
+      'frozen_count_changed',
+    ];
+    const seen = actions.map((action) => waitlistAuditEventTypeForAction(action).id);
+    expect(new Set(seen).size).toBeGreaterThan(0);
+    expect(seen).toHaveLength(actions.length);
+    for (const type of WAITLIST_AUDIT_EVENT_TYPES) {
+      const mapped = waitlistAuditActionsForEventType(type.id);
+      expect(mapped.length).toBeGreaterThan(0);
+      for (const action of mapped) {
+        expect(waitlistAuditEventTypeForAction(action).id).toBe(type.id);
+      }
+    }
+    expect(waitlistAuditEventTypeForAction('entry_created').label).toBe('Joined');
+    expect(waitlistAuditEventTypeForAction('entry_reordered').label).toBe('Reordered');
+    expect(waitlistAuditEventTypeForAction('entry_removed').label).toBe('Removed');
   });
 
   test('entry_priority_changed names the member', () => {

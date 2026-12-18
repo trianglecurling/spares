@@ -1,36 +1,17 @@
 import { useCallback, useEffect, useId, useState } from 'react';
+import AppStateCard from '../../components/AppStateCard';
 import Button from '../../components/Button';
 import ChoiceInput from '../../components/ChoiceInput';
-import FormCheckbox from '../../components/FormCheckbox';
 import FormField from '../../components/FormField';
 import InlineStateMessage from '../../components/InlineStateMessage';
 import MemberAutocomplete from '../../components/MemberAutocomplete';
 import Modal from '../../components/Modal';
-import AppStateCard from '../../components/AppStateCard';
 import DataTable from '../../components/table/DataTable';
 import { useAlert } from '../../contexts/AlertContext';
 import { useConfirm } from '../../contexts/ConfirmContext';
 import api, { getApiErrorMessage } from '../../utils/api';
 
 type EntryTeamStatus = 'pending' | 'guaranteed' | 'playdown' | 'entered' | 'not_entered' | 'withdrawn';
-type EntryProjectedStatus =
-  | 'guaranteed'
-  | 'projected_in'
-  | 'projected_playdown'
-  | 'ineligible_single_returner'
-  | 'entered'
-  | 'not_entered'
-  | 'withdrawn';
-
-type EntryPointsRow = {
-  id: number;
-  memberId: number;
-  memberName: string;
-  points: number;
-  countsAsReturning: boolean;
-  source: 'manual' | 'standings' | 'playdown';
-  notes: string | null;
-};
 
 type EntryTeamMemberRow = {
   id: number;
@@ -38,8 +19,6 @@ type EntryTeamMemberRow = {
   memberName: string | null;
   pendingName: string | null;
   priorityRank: number | null;
-  points: number;
-  countsAsReturning: boolean;
   registered: boolean;
 };
 
@@ -47,11 +26,6 @@ type EntryTeamRow = {
   id: number;
   name: string | null;
   status: EntryTeamStatus;
-  projectedStatus: EntryProjectedStatus;
-  totalPoints: number;
-  returningMemberCount: number;
-  meetsReturningRule: boolean;
-  guaranteed: boolean;
   notes: string | null;
   members: EntryTeamMemberRow[];
 };
@@ -67,76 +41,31 @@ type LeagueEntryReport = {
     autoEntryCount: number;
     teamSize: number;
   };
-  summary: {
-    guaranteeThresholdPoints: number | null;
-    returningRuleWaiverActive: boolean;
-    activeTeamCount: number;
-    guaranteedTeamCount: number;
-    projectedInTeamCount: number;
-    projectedPlaydownTeamCount: number;
-    ineligibleTeamCount: number;
-    enteredTeamCount: number;
-  };
-  points: EntryPointsRow[];
   teams: EntryTeamRow[];
   canManage: boolean;
 };
 
 const TEAM_STATUS_LABELS: Record<EntryTeamStatus, string> = {
   pending: 'Pending',
-  guaranteed: 'Guaranteed',
-  playdown: 'Playdown',
-  entered: 'Entered',
+  guaranteed: 'Pending',
+  playdown: 'In play-in',
+  entered: 'On roster',
   not_entered: 'Not entered',
   withdrawn: 'Withdrawn',
 };
 
-const PROJECTED_STATUS_LABELS: Record<EntryProjectedStatus, string> = {
-  guaranteed: 'Guaranteed entry',
-  projected_in: 'Projected in',
-  projected_playdown: 'Projected playdown',
-  ineligible_single_returner: 'Ineligible (single returner)',
-  entered: 'Entered',
-  not_entered: 'Not entered',
-  withdrawn: 'Withdrawn',
-};
-
-/** TLINE points display: whole numbers stay whole, halves render as 19½. */
-function formatTlinePoints(points: number): string {
-  const whole = Math.floor(points);
-  const hasHalf = Math.abs(points - whole - 0.5) < 1e-9;
-  if (hasHalf) return `${whole}\u00bd`;
-  return String(points);
-}
-
-function projectedStatusBadgeClasses(status: EntryProjectedStatus): string {
-  if (status === 'guaranteed' || status === 'entered' || status === 'projected_in') {
+function teamStatusBadgeClasses(status: EntryTeamStatus): string {
+  if (status === 'entered') {
     return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200';
   }
-  if (status === 'ineligible_single_returner' || status === 'not_entered') {
-    return 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
+  if (status === 'playdown') {
+    return 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200';
   }
-  if (status === 'withdrawn') {
+  if (status === 'withdrawn' || status === 'not_entered') {
     return 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300';
   }
-  return 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200';
+  return 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
 }
-
-type PointsFormState = {
-  editingId: number | null;
-  memberId: number | '';
-  points: string;
-  countsAsReturning: boolean;
-  notes: string;
-};
-
-const emptyPointsForm: PointsFormState = {
-  editingId: null,
-  memberId: '',
-  points: '',
-  countsAsReturning: true,
-  notes: '',
-};
 
 type TeamEditorMemberRow = {
   key: string;
@@ -158,9 +87,6 @@ function emptyTeamEditorMember(index: number): TeamEditorMemberRow {
 export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number }) {
   const { showAlert } = useAlert();
   const { confirm } = useConfirm();
-  const pointsMemberInputId = useId();
-  const pointsValueInputId = useId();
-  const pointsNotesInputId = useId();
   const teamNameInputId = useId();
   const teamNotesInputId = useId();
   const linkMemberInputId = useId();
@@ -168,9 +94,6 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
   const [report, setReport] = useState<LeagueEntryReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const [pointsForm, setPointsForm] = useState<PointsFormState>(emptyPointsForm);
-  const [pointsSaving, setPointsSaving] = useState(false);
 
   const [teamEditor, setTeamEditor] = useState<TeamEditorState | null>(null);
   const [teamSaving, setTeamSaving] = useState(false);
@@ -199,53 +122,11 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
   const canManage = report?.canManage ?? false;
   const teamSize = report?.league.teamSize ?? 4;
 
-  async function savePoints() {
-    if (pointsForm.memberId === '') {
-      showAlert('Choose a member before saving points.', 'warning');
-      return;
-    }
-    const pointsValue = Number(pointsForm.points);
-    if (!Number.isFinite(pointsValue) || pointsValue < 0) {
-      showAlert('Enter a valid points value (whole or half numbers).', 'warning');
-      return;
-    }
-    setPointsSaving(true);
-    try {
-      await api.put(`/leagues/${leagueId}/entry/points`, {
-        memberId: pointsForm.memberId,
-        points: pointsValue,
-        countsAsReturning: pointsForm.countsAsReturning,
-        notes: pointsForm.notes.trim() || null,
-      });
-      // Keep points for the next entry — many members share the same value.
-      setPointsForm({ ...emptyPointsForm, points: pointsForm.points });
-      requestAnimationFrame(() => {
-        document.getElementById(pointsMemberInputId)?.focus();
-      });
-      await load();
-    } catch (err) {
-      showAlert(getApiErrorMessage(err, 'Unable to save TLINE points.'), 'error');
-    } finally {
-      setPointsSaving(false);
-    }
-  }
-
-  async function deletePoints(row: EntryPointsRow) {
-    const ok = await confirm({
-      title: 'Delete points entry?',
-      message: `Delete the ${formatTlinePoints(row.points)}-point entry for ${row.memberName}?`,
-      confirmText: 'Delete',
-      cancelText: 'Keep',
-      variant: 'danger',
-    });
-    if (!ok) return;
-    try {
-      await api.delete(`/leagues/${leagueId}/entry/points/${row.id}`);
-      showAlert('Points entry deleted.', 'success');
-      await load();
-    } catch (err) {
-      showAlert(getApiErrorMessage(err, 'Unable to delete points entry.'), 'error');
-    }
+  function teamDisplayName(team: EntryTeamRow): string {
+    if (team.name) return team.name;
+    const first = team.members.find((member) => member.memberName || member.pendingName);
+    const anchor = first?.memberName ?? first?.pendingName;
+    return anchor ? `Team ${anchor}` : `Team #${team.id}`;
   }
 
   function openTeamEditor(team: EntryTeamRow | null) {
@@ -308,34 +189,37 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
     }
   }
 
-  async function setTeamStatus(team: EntryTeamRow, status: 'pending' | 'withdrawn') {
+  async function setTeamStatus(team: EntryTeamRow, status: 'pending' | 'playdown' | 'withdrawn') {
     if (status === 'withdrawn') {
-      const granted = team.status === 'entered';
       const ok = await confirm({
-        title: granted ? 'Withdraw granted entry?' : 'Withdraw team?',
-        message: granted
-          ? `Withdraw ${teamDisplayName(team)} after granting entry? They are removed from the league roster and Teams tab (when the team matches this entry), return to the available pool, and play-in registrations for this league will not be billed. You can reinstate the declaration later and grant entry again if needed.`
-          : `Withdraw ${teamDisplayName(team)} from ${report?.league.name ?? 'this league'} entry? Members return to the available pool, and play-in registrations for this league will not be billed. You can reinstate the team later if needed.`,
-        confirmText: 'Withdraw team',
-        cancelText: 'Keep team',
-        variant: 'warning',
+        title: 'Withdraw team?',
+        message: `Remove ${teamDisplayName(team)} from ${report?.league.name ?? 'this league'}? All players on this team will be dropped from this league.`,
+        confirmText: 'Withdraw',
+        cancelText: 'Cancel',
+        variant: 'danger',
       });
       if (!ok) return;
     }
     try {
       await api.patch(`/leagues/${leagueId}/entry/teams/${team.id}`, { status });
-      showAlert(status === 'withdrawn' ? 'Team withdrawn.' : 'Team reinstated.', 'success');
+      const feedback =
+        status === 'withdrawn'
+          ? 'Team withdrawn.'
+          : status === 'playdown'
+            ? 'Team added to play-in.'
+            : 'Team reinstated.';
+      showAlert(feedback, 'success');
       await load();
     } catch (err) {
       showAlert(getApiErrorMessage(err, 'Unable to update team status.'), 'error');
     }
   }
 
-  async function grantEntry(team: EntryTeamRow) {
+  async function addToRoster(team: EntryTeamRow) {
     const ok = await confirm({
-      title: 'Grant entry?',
-      message: `Grant ${teamDisplayName(team)} entry into ${report?.league.name ?? 'this league'}? Registered members are placed on the league roster, added as a team on the Teams tab, and deferred payments are requested.`,
-      confirmText: 'Grant entry',
+      title: 'Add team to roster?',
+      message: `Add ${teamDisplayName(team)} to the ${report?.league.name ?? 'league'} roster? Registered members are placed on the league roster, added as a team on the Teams tab, and deferred payments are requested.`,
+      confirmText: 'Add to roster',
       cancelText: 'Cancel',
       variant: 'info',
     });
@@ -352,7 +236,7 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
           ? ' A league team was created on the Teams tab.'
           : ' No league team was created (no eligible registered members available to assign).';
       showAlert(
-        `Entry granted. ${response.data.rosterPlacements} member(s) placed on the roster.${teamPart}${
+        `Team added to roster. ${response.data.rosterPlacements} member(s) placed on the roster.${teamPart}${
           paymentErrors.length > 0
             ? ` ${paymentErrors.length} payment request(s) failed and need follow-up.`
             : ''
@@ -361,7 +245,7 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
       );
       await load();
     } catch (err) {
-      showAlert(getApiErrorMessage(err, 'Unable to record the outcome.'), 'error');
+      showAlert(getApiErrorMessage(err, 'Unable to add team to roster.'), 'error');
     }
   }
 
@@ -384,13 +268,6 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
     }
   }
 
-  function teamDisplayName(team: EntryTeamRow): string {
-    if (team.name) return team.name;
-    const first = team.members.find((member) => member.memberName || member.pendingName);
-    const anchor = first?.memberName ?? first?.pendingName;
-    return anchor ? `Team ${anchor}` : `Team #${team.id}`;
-  }
-
   if (loading) {
     return <AppStateCard title="Loading play-in entry data..." />;
   }
@@ -398,190 +275,15 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
     return <AppStateCard title="Unable to load play-in entry data" description={error ?? undefined} />;
   }
 
-  const summaryItems: Array<{ label: string; value: string }> = [
-    {
-      label: 'Guaranteed-entry threshold',
-      value:
-        report.summary.guaranteeThresholdPoints != null
-          ? `> ${formatTlinePoints(report.summary.guaranteeThresholdPoints)} pts`
-          : 'Not computable',
-    },
-    { label: 'Auto-entry teams', value: String(report.league.autoEntryCount) },
-    { label: 'Play-in spots', value: String(report.league.playInSpotCount) },
-    { label: 'Active teams', value: String(report.summary.activeTeamCount) },
-    { label: 'Guaranteed', value: String(report.summary.guaranteedTeamCount) },
-    { label: 'Projected playdown', value: String(report.summary.projectedPlaydownTeamCount) },
-    { label: 'Ineligible (single returner)', value: String(report.summary.ineligibleTeamCount) },
-    { label: 'Returning rule', value: report.summary.returningRuleWaiverActive ? 'Waived' : 'Active' },
-  ];
-
   return (
     <div className="space-y-6">
-      <div className="app-card space-y-4">
-        <h2 className="app-section-title">Entry summary</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {summaryItems.map((item) => (
-            <div key={item.label} className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-              <p className="text-xs text-gray-500 dark:text-gray-400">{item.label}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">{item.value}</p>
-            </div>
-          ))}
-        </div>
-        {report.summary.returningRuleWaiverActive ? (
-          <InlineStateMessage
-            tone="warning"
-            title="Returning-member rule waived"
-            description={`Fewer than ${report.league.autoEntryCount} teams have at least two returning curlers, so the two-returning-members rule is waived this session.`}
-          />
-        ) : null}
-      </div>
-
-      <div className="app-card space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h2 className="app-section-title">TLINE points</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400">
-              Each member's accumulated TLINE points for {report.league.name}. Team totals and the guarantee
-              threshold are computed from this ledger.
-            </p>
-          </div>
-        </div>
-
-        {canManage ? (
-          <form
-            className="rounded-lg border border-gray-200 p-4 dark:border-gray-700"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void savePoints();
-            }}
-          >
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <FormField label="Member" htmlFor={pointsMemberInputId} required>
-                <MemberAutocomplete
-                  inputId={pointsMemberInputId}
-                  value={pointsForm.memberId}
-                  onChange={(next) => setPointsForm((prev) => ({ ...prev, memberId: next }))}
-                  disabled={pointsForm.editingId != null}
-                />
-              </FormField>
-              <FormField
-                label="Points"
-                htmlFor={pointsValueInputId}
-                required
-                helperText="Whole or half values, e.g. 19 or 19.5."
-              >
-                <input
-                  id={pointsValueInputId}
-                  type="number"
-                  min={0}
-                  step={0.5}
-                  className="app-input"
-                  value={pointsForm.points}
-                  onChange={(event) => setPointsForm((prev) => ({ ...prev, points: event.target.value }))}
-                />
-              </FormField>
-              <FormField label="Notes" htmlFor={pointsNotesInputId} optional>
-                <input
-                  id={pointsNotesInputId}
-                  type="text"
-                  className="app-input"
-                  value={pointsForm.notes}
-                  onChange={(event) => setPointsForm((prev) => ({ ...prev, notes: event.target.value }))}
-                />
-              </FormField>
-              <div className="flex flex-col justify-end gap-2">
-                <FormCheckbox
-                  label="Counts as returning"
-                  helperText="Playdown losers earn 1 point but did not play in the league."
-                  checked={pointsForm.countsAsReturning}
-                  onChange={(checked) => setPointsForm((prev) => ({ ...prev, countsAsReturning: checked }))}
-                />
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button type="submit" disabled={pointsSaving}>
-                {pointsForm.editingId != null ? 'Save points' : 'Add points'}
-              </Button>
-              {pointsForm.editingId != null ? (
-                <Button type="button" variant="secondary" onClick={() => setPointsForm(emptyPointsForm)}>
-                  Cancel edit
-                </Button>
-              ) : null}
-            </div>
-          </form>
-        ) : null}
-
-        <DataTable
-          rows={report.points}
-          rowKey={(row) => row.id}
-          emptyState={
-            <InlineStateMessage
-              title="No TLINE points yet"
-              description="Seed each member's points before registration opens so guarantee evaluation works."
-            />
-          }
-          columns={[
-            { id: 'member', header: 'Member', renderCell: (row) => row.memberName },
-            {
-              id: 'points',
-              header: 'Points',
-              align: 'right',
-              renderCell: (row) => <span className="tabular-nums">{formatTlinePoints(row.points)}</span>,
-            },
-            {
-              id: 'returning',
-              header: 'Returning',
-              renderCell: (row) => (row.countsAsReturning ? 'Yes' : 'No'),
-            },
-            { id: 'source', header: 'Source', renderCell: (row) => row.source },
-            {
-              id: 'notes',
-              header: 'Notes',
-              renderCell: (row) => row.notes ?? '',
-              cellClassName: 'max-w-64 truncate',
-            },
-          ]}
-          actions={
-            canManage
-              ? {
-                  widthClassName: 'w-40',
-                  renderActions: (row) => (
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                       
-                        disabled={row.source !== 'manual'}
-                        onClick={() =>
-                          setPointsForm({
-                            editingId: row.id,
-                            memberId: row.memberId,
-                            points: String(row.points),
-                            countsAsReturning: row.countsAsReturning,
-                            notes: row.notes ?? '',
-                          })
-                        }
-                      >
-                        Edit
-                      </Button>
-                      <Button type="button" variant="outline-danger" onClick={() => void deletePoints(row)}>
-                        Delete
-                      </Button>
-                    </div>
-                  ),
-                }
-              : undefined
-          }
-        />
-      </div>
-
       <div className="app-card space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h2 className="app-section-title">Entry teams</h2>
             <p className="text-sm text-gray-600 dark:text-gray-400">
-              Declared teams for {report.league.name}. Teams above the threshold are guaranteed entry; the rest
-              play down for the remaining {report.league.playInSpotCount} spot(s).
+              Entered teams for {report.league.name}. Add teams directly to the roster, move them to the play-in, or
+              withdraw them. Teams in the play-in can be added to the roster later.
             </p>
           </div>
           {canManage ? (
@@ -607,19 +309,24 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
               renderCell: (row) => (
                 <div className="space-y-1">
                   <p className="font-medium text-gray-900 dark:text-gray-100">{teamDisplayName(row)}</p>
-                  <ul className="space-y-0.5 text-xs text-gray-600 dark:text-gray-400">
+                  <ul className="space-y-1 text-xs text-gray-600 dark:text-gray-400">
                     {row.members.map((member) => (
-                      <li key={member.id}>
-                        {member.memberName ?? member.pendingName}
+                      <li key={member.id} className="flex flex-wrap items-center gap-1.5">
+                        <span>{member.memberName ?? member.pendingName}</span>
                         {member.pendingName ? (
-                          <span className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
-                            pending member
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+                            Pending member
                           </span>
                         ) : null}
-                        {' · '}
-                        <span className="tabular-nums">{formatTlinePoints(member.points)} pts</span>
-                        {member.memberId != null ? (member.registered ? ' · registered' : ' · not registered') : null}
-                        {member.priorityRank != null ? ` · priority ${member.priorityRank}` : ''}
+                        {member.registered ? (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+                            Registered
+                          </span>
+                        ) : (
+                          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                            Not registered
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -628,43 +335,31 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
               ),
             },
             {
-              id: 'total',
-              header: 'Total points',
-              align: 'right',
-              renderCell: (row) => <span className="tabular-nums font-medium">{formatTlinePoints(row.totalPoints)}</span>,
-            },
-            {
-              id: 'returning',
-              header: 'Returning',
-              align: 'center',
-              renderCell: (row) => row.returningMemberCount,
-            },
-            {
               id: 'status',
               header: 'Status',
               renderCell: (row) => (
-                <div className="space-y-1">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${projectedStatusBadgeClasses(row.projectedStatus)}`}
-                  >
-                    {PROJECTED_STATUS_LABELS[row.projectedStatus]}
-                  </span>
-                  {row.status !== 'pending' ? (
-                    <p className="text-xs text-gray-500 dark:text-gray-400">Recorded: {TEAM_STATUS_LABELS[row.status]}</p>
-                  ) : null}
-                </div>
+                <span
+                  className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${teamStatusBadgeClasses(row.status)}`}
+                >
+                  {TEAM_STATUS_LABELS[row.status]}
+                </span>
               ),
             },
           ]}
           actions={
             canManage
               ? {
-                  widthClassName: 'w-56',
+                  widthClassName: 'w-80',
                   renderActions: (row) => (
                     <div className="flex flex-wrap justify-end gap-2">
-                      {row.status !== 'entered' && row.status !== 'withdrawn' && row.status !== 'not_entered' ? (
-                        <Button type="button" onClick={() => void grantEntry(row)}>
-                          Grant entry
+                      {row.status === 'pending' || row.status === 'playdown' ? (
+                        <Button type="button" onClick={() => void addToRoster(row)}>
+                          Add to roster
+                        </Button>
+                      ) : null}
+                      {row.status === 'pending' ? (
+                        <Button type="button" variant="secondary" onClick={() => void setTeamStatus(row, 'playdown')}>
+                          Add to play-in
                         </Button>
                       ) : null}
                       {row.members.some((member) => member.pendingName) ? (
@@ -777,7 +472,6 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
                     <Button
                       type="button"
                       variant="outline-danger"
-                     
                       onClick={() =>
                         setTeamEditor((prev) =>
                           prev
@@ -795,7 +489,6 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
                 <Button
                   type="button"
                   variant="secondary"
-                 
                   onClick={() =>
                     setTeamEditor((prev) =>
                       prev ? { ...prev, members: [...prev.members, emptyTeamEditorMember(prev.members.length)] } : prev,
@@ -846,8 +539,7 @@ export default function LeaguePlayInEntryTab({ leagueId }: { leagueId: number })
                 <>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
                     Link <span className="font-medium">{selectedPending?.pendingName}</span> on{' '}
-                    {teamDisplayName(linkTarget.team)} to their member account. Their TLINE points will count toward
-                    the team total.
+                    {teamDisplayName(linkTarget.team)} to their member account.
                   </p>
                   {pendingRows.length > 1 ? (
                     <FormField label="Teammate to link" htmlFor={`${linkMemberInputId}-pending`} required>

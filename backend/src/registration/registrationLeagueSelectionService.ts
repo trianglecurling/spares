@@ -28,9 +28,24 @@ import type {
   RegistrationContext,
   RegistrationSelectionInput,
 } from './registrationContext.js';
-import { isPriorityKeepOrLeaveLeague, listContinuingSabbaticalSummaries } from './registrationSabbaticalContinuity.js';
+import {
+  findAlreadyRegisteredTeamSabbatical,
+  findContinuingDoublesSabbaticalForReturn,
+  isPriorityKeepOrLeaveLeague,
+  listContinuingSabbaticalSummaries,
+  listTeamSabbaticalsAlreadyRegistered,
+} from './registrationSabbaticalContinuity.js';
 import { omitLeaveBehindSelectionsForListedLeagues } from './leaguePriorityRules.js';
-import { evaluateRegistrantPlayInEntry, type RegistrantPlayInEntrySummary } from './leagueEntryService.js';
+import {
+  evaluateRegistrantPlayInEntry,
+  loadPlayInEntryContextsForRegistration,
+  type RegistrantPlayInEntrySummary,
+} from './leagueEntryService.js';
+import { loadTopWaitlistIdByMember } from './memberWaitlistOrder.js';
+import {
+  hasTuesdayEveningSelected,
+  validateTuesdayBackupWaitlistSelection,
+} from './tuesdayBackupWaitlist.js';
 
 export class RegistrationLeagueSelectionValidationError extends Error {
   constructor(public details: Record<string, string>) {
@@ -50,6 +65,7 @@ export type LeaguePrioritySaveInput = {
   priorities: LeaguePriorityInput[];
   priorLeagueDecisions?: PriorLeagueDecisionInput[];
   basicIceFallbackInterest?: boolean | null;
+  tuesdayBackupWaitlistId?: number | null;
 };
 
 function basicIceFallbackInterestFromRow(value: number | null | undefined): boolean | null {
@@ -246,7 +262,11 @@ async function buildPlayInEntrySummaries(context: RegistrationContext): Promise<
  */
 function priorSeasonLeagueIds(context: RegistrationContext): number[] {
   return Object.values(context.leagues)
-    .filter((league) => isPriorityKeepOrLeaveLeague(league, context.participatedLeagueIds))
+    .filter(
+      (league) =>
+        isPriorityKeepOrLeaveLeague(league, context.participatedLeagueIds) &&
+        findAlreadyRegisteredTeamSabbatical(context, league) === undefined,
+    )
     .map((league) => league.id);
 }
 
@@ -257,11 +277,25 @@ function standardReturnRightLeagueIds(context: RegistrationContext): number[] {
     .map((league) => league.id);
 }
 
+function doublesSabbaticalLeagueIdSet(context: RegistrationContext): Set<number> {
+  const ids = new Set<number>();
+  for (const summary of listTeamSabbaticalsAlreadyRegistered(context)) {
+    ids.add(summary.leagueId);
+  }
+  for (const selection of context.selections) {
+    if (selection.selectionType === 'sabbatical' && selection.leagueId != null) {
+      ids.add(selection.leagueId);
+    }
+  }
+  return ids;
+}
+
 async function catalogPayloadFromContext(
   context: RegistrationContext,
   extras: {
     desiredLeagueCount: number | null;
     basicIceFallbackInterest: boolean | null;
+    tuesdayBackupWaitlistId?: number | null;
     registrationId?: number | null;
   },
 ) {
@@ -270,6 +304,14 @@ async function catalogPayloadFromContext(
     { excludeRegistrationId: extras.registrationId },
   );
   const { buildByotDeclaredTeamSummaries } = await import('./byotDeclaredTeamService.js');
+  const currentTopWaitlistId =
+    context.registrant.memberId != null
+      ? ((await loadTopWaitlistIdByMember([context.registrant.memberId])).get(context.registrant.memberId) ?? null)
+      : null;
+  const teamSabbaticalsAlreadyRegistered = listTeamSabbaticalsAlreadyRegistered(context);
+  const alreadyRegisteredTeamSabbaticalLeagueIds = new Set(
+    teamSabbaticalsAlreadyRegistered.map((item) => item.leagueId),
+  );
   return {
     leagues,
     registrationState: context.registrationState,
@@ -277,8 +319,12 @@ async function catalogPayloadFromContext(
     desiredLeagueCount: extras.desiredLeagueCount,
     maxDesiredLeagueCount: MAX_DESIRED_LEAGUE_COUNT,
     priorSeasonLeagueIds: priorSeasonLeagueIds(context),
-    priorLeagueDecisions: omitLeaveBehindSelectionsForListedLeagues(context.selections, context.priorities)
-      .filter((selection) => selection.selectionType === 'sabbatical' || selection.selectionType === 'drop')
+    priorLeagueDecisions: omitLeaveBehindSelectionsForListedLeagues(context.selections, context.priorities, context.leagues)
+      .filter(
+        (selection) =>
+          (selection.selectionType === 'sabbatical' || selection.selectionType === 'drop') &&
+          (selection.leagueId == null || !alreadyRegisteredTeamSabbaticalLeagueIds.has(selection.leagueId)),
+      )
       .map((selection) => ({
         leagueId: selection.leagueId ?? null,
         decision: selection.selectionType,
@@ -293,16 +339,21 @@ async function catalogPayloadFromContext(
     // Members who hold a return right for each BYOT league. The page uses this
     // to decide live whether a declared team earns a guaranteed return.
     returnEligibleMemberIdsByLeagueId: context.returnEligibleMemberIdsByLeagueId ?? {},
+    priorDoublesPartnerByLeagueId: context.priorDoublesPartnerByLeagueId ?? {},
     continuingSabbaticals: listContinuingSabbaticalSummaries(context),
+    teamSabbaticalsAlreadyRegistered,
     sabbaticalFeeMinor: context.priceConfig.sabbaticalFeeMinor,
     existingWaitlistEntries: context.existingWaitlistEntries,
     basicIceFallbackInterest: extras.basicIceFallbackInterest,
+    tuesdayBackupWaitlistId: extras.tuesdayBackupWaitlistId ?? null,
+    currentTopWaitlistId,
     collectBasicIceFallback: shouldCollectBasicIceFallback(context),
     playInEntry: await buildPlayInEntrySummaries(context),
     byotEntry: await buildByotDeclaredTeamSummaries({
       memberId: context.registrant.memberId ?? null,
       registrationId: extras.registrationId ?? null,
       leagues: context.leagues,
+      excludePriorSessionTeamLeagueIds: doublesSabbaticalLeagueIdSet(context),
     }),
     evaluation: evaluateRegistrationDraft(context),
   };
@@ -314,6 +365,7 @@ async function buildLeagueCatalogPayload(registrationId: number) {
     .select({
       basic_ice_fallback_interest: schema.curlingRegistrations.basic_ice_fallback_interest,
       desired_league_count: schema.curlingRegistrations.desired_league_count,
+      tuesday_backup_waitlist_id: schema.curlingRegistrations.tuesday_backup_waitlist_id,
     })
     .from(schema.curlingRegistrations)
     .where(eq(schema.curlingRegistrations.id, registrationId))
@@ -322,6 +374,7 @@ async function buildLeagueCatalogPayload(registrationId: number) {
   return catalogPayloadFromContext(context, {
     desiredLeagueCount: registration?.desired_league_count ?? null,
     basicIceFallbackInterest: basicIceFallbackInterestFromRow(registration?.basic_ice_fallback_interest),
+    tuesdayBackupWaitlistId: registration?.tuesday_backup_waitlist_id ?? null,
     registrationId,
   });
 }
@@ -369,17 +422,67 @@ export async function putRegistrationLeaguePriorities(
     registrationId,
     leagues: currentContext.leagues,
   });
-  const priorities = applyExistingByotTeamRosterIfEmpty(
+  const normalizedPriorities = applyExistingByotTeamRosterIfEmpty(
     normalizePriorities(input.priorities ?? [], currentContext.leagues),
     byotSummaries,
     currentContext.registrant.memberId ?? null,
   );
+  const playInEntry = await loadPlayInEntryContextsForRegistration({
+    memberId: currentContext.registrant.memberId ?? null,
+    priorities: normalizedPriorities,
+    leagues: currentContext.leagues,
+  });
+  // If a registrant is already on a play-in team and submitted no roster
+  // placements for that league, populate from their existing team so validation
+  // and saved priorities reflect the full team.
+  const playInPopulatedPriorities = normalizedPriorities.map((priority) => {
+    const entry = playInEntry[priority.leagueId];
+    if (!entry?.onExistingTeam) return priority;
+    const hasDraft =
+      (priority.teamRosterPlacements?.length ?? 0) > 0 || Boolean(priority.byotTeammateText?.trim());
+    if (hasDraft) return priority;
+    const selfId = currentContext.registrant.memberId ?? null;
+    const memberIds = (entry.existingTeamMemberIds ?? []).filter(
+      (memberId) => selfId == null || memberId !== selfId,
+    );
+    const pendingText = (entry.existingTeamPendingNames ?? []).join('\n') || null;
+    return {
+      ...priority,
+      teamRosterPlacements: memberIds.length > 0 ? memberIds.map((memberId) => ({ memberId })) : null,
+      byotTeammateText: pendingText,
+    };
+  });
   const programSelections = currentContext.selections.filter(
     (selection) => selection.selectionType === 'junior_recreational' || selection.selectionType === 'spare_only',
   );
+  const rawPriorDecisions = selectionsFromPriorLeagueDecisions(input.priorLeagueDecisions ?? []);
+  // If returning from a continuing doubles sabbatical with an empty roster,
+  // auto-populate the sabbatical partner so the saved priority reflects the
+  // locked sabbatical team.
+  const priorities = playInPopulatedPriorities.map((priority) => {
+    const hasDraft =
+      (priority.teamRosterPlacements?.length ?? 0) > 0 || Boolean(priority.byotTeammateText?.trim());
+    if (hasDraft) return priority;
+    const hasDecision = rawPriorDecisions.some(
+      (selection) =>
+        selection.leagueId === priority.leagueId &&
+        (selection.selectionType === 'sabbatical' || selection.selectionType === 'drop'),
+    );
+    if (hasDecision) return priority;
+    const league = currentContext.leagues[priority.leagueId];
+    if (!league) return priority;
+    const continuingReturn = findContinuingDoublesSabbaticalForReturn(currentContext, league);
+    if (!continuingReturn) return priority;
+    return {
+      ...priority,
+      teamRosterPlacements: [{ memberId: continuingReturn.partnerMemberId }],
+      byotTeammateText: null,
+    };
+  });
   const selections = omitLeaveBehindSelectionsForListedLeagues(
-    [...programSelections, ...selectionsFromPriorLeagueDecisions(input.priorLeagueDecisions ?? [])],
+    [...programSelections, ...rawPriorDecisions],
     priorities,
+    currentContext.leagues,
   );
 
   const context: RegistrationContext = {
@@ -387,6 +490,7 @@ export async function putRegistrationLeaguePriorities(
     desiredLeagueCount,
     priorities,
     selections,
+    playInEntry,
   };
 
   if (registration.ice_privileges_choice === 'basic_ice') {
@@ -426,6 +530,34 @@ export async function putRegistrationLeaguePriorities(
         ? 1
         : 0;
 
+  const tuesdaySelected =
+    registration.ice_privileges_choice !== 'basic_ice' &&
+    hasTuesdayEveningSelected(priorities, context.leagues);
+  let tuesdayBackupWaitlistId: number | null = null;
+  if (tuesdaySelected) {
+    const requestedBackupId =
+      input.tuesdayBackupWaitlistId === undefined
+        ? (registration.tuesday_backup_waitlist_id ?? null)
+        : input.tuesdayBackupWaitlistId;
+    if (requestedBackupId != null) {
+      const backupError = await validateTuesdayBackupWaitlistSelection({
+        tuesdayBackupWaitlistId: requestedBackupId,
+        context,
+        evaluation,
+        curlerMemberId: registration.curler_member_id ?? null,
+      });
+      if (backupError) {
+        if (input.tuesdayBackupWaitlistId !== undefined) {
+          throw new RegistrationLeagueSelectionValidationError({
+            tuesdayBackupWaitlistId: backupError,
+          });
+        }
+      } else {
+        tuesdayBackupWaitlistId = requestedBackupId;
+      }
+    }
+  }
+
   const { db, schema } = getDrizzleDb();
   await db.transaction(async (tx) => {
     await tx
@@ -433,6 +565,7 @@ export async function putRegistrationLeaguePriorities(
       .set({
         desired_league_count: desiredLeagueCount,
         basic_ice_fallback_interest: basicIceFallbackInterest,
+        tuesday_backup_waitlist_id: tuesdayBackupWaitlistId,
         updated_at: sql`CURRENT_TIMESTAMP`,
       })
       .where(eq(schema.curlingRegistrations.id, registrationId));
@@ -484,6 +617,7 @@ export async function putRegistrationLeaguePriorities(
       curlerMemberId: registration.curler_member_id,
       actorMemberId: actor.id,
       waitlistedLeagueIds,
+      keepWaitlistIds: tuesdayBackupWaitlistId != null ? [tuesdayBackupWaitlistId] : undefined,
       priorityLeagueIds: priorities.map((priority) => priority.leagueId),
     });
     await removeOrphanedRegistrationRosterPlacements({

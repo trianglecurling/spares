@@ -791,6 +791,7 @@ export type PlayInLeagueConfigRow = {
   playInSpotCount: number;
   isPlayInBased: boolean;
   sessionId: number | null;
+  predecessorLeagueId: number | null;
 };
 
 export async function loadPlayInLeagueConfig(leagueId: number): Promise<PlayInLeagueConfigRow | null> {
@@ -805,6 +806,7 @@ export async function loadPlayInLeagueConfig(leagueId: number): Promise<PlayInLe
       playInSpotCount: schema.leagues.play_in_spot_count,
       isPlayInBased: schema.leagues.is_play_in_based,
       sessionId: schema.leagues.session_id,
+      predecessorLeagueId: schema.leagues.predecessor_league_id,
     })
     .from(schema.leagues)
     .where(eq(schema.leagues.id, leagueId))
@@ -820,6 +822,7 @@ export async function loadPlayInLeagueConfig(leagueId: number): Promise<PlayInLe
     playInSpotCount: Number(row.playInSpotCount) || 0,
     isPlayInBased: Number(row.isPlayInBased) === 1,
     sessionId: row.sessionId == null ? null : Number(row.sessionId),
+    predecessorLeagueId: row.predecessorLeagueId == null ? null : Number(row.predecessorLeagueId),
   };
 }
 

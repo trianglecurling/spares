@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import type { LeagueEntryTeamStatusSqlite } from '../db/drizzle-schema.js';
 import type { LeagueConfig, LeaguePriorityInput, PlayInEntryContext, RegistrationContext } from './registrationContext.js';
@@ -95,22 +95,33 @@ export async function loadPlayInEntryContextsForRegistration(input: {
   leagues: Record<number, LeagueConfig>;
 }): Promise<Record<number, PlayInEntryContext>> {
   const result: Record<number, PlayInEntryContext> = {};
-  const playInPriorities = input.priorities.filter((priority) => input.leagues[priority.leagueId]?.isPlayInBased);
-  for (const priority of playInPriorities) {
-    const leagueId = priority.leagueId;
+  const priorityByLeagueId = new Map(input.priorities.map((priority) => [priority.leagueId, priority]));
+  const playInLeagues = Object.values(input.leagues).filter((league) => league.isPlayInBased);
+  for (const league of playInLeagues) {
+    const priority = priorityByLeagueId.get(league.id);
     const summary = await evaluateRegistrantPlayInEntry({
-      leagueId,
+      leagueId: league.id,
       memberId: input.memberId,
-      teamRosterPlacements: priority.teamRosterPlacements ?? null,
-      pendingTeammateText: priority.byotTeammateText ?? null,
+      teamRosterPlacements: priority?.teamRosterPlacements ?? null,
+      pendingTeammateText: priority?.byotTeammateText ?? null,
     });
-    result[leagueId] = {
+    result[league.id] = {
       onExistingTeam: summary.onExistingTeam,
       existingTeamId: summary.existingTeam?.id ?? null,
+      existingTeamMemberIds: summary.existingTeam
+        ? summary.existingTeam.members
+            .map((member) => member.memberId)
+            .filter((memberId): memberId is number => memberId != null)
+        : undefined,
+      existingTeamPendingNames: summary.existingTeam
+        ? summary.existingTeam.members
+            .map((member) => member.pendingName)
+            .filter((name): name is string => Boolean(name && name.trim()))
+        : undefined,
       committedOtherMemberIds: summary.committedOtherMemberIds,
       committedOtherMemberTeams: summary.committedOtherMemberTeams,
       teamSize: summary.teamSize,
-      guaranteed: summary.guaranteed,
+      guaranteed: false,
     };
   }
   return result;
@@ -130,6 +141,20 @@ export type RegistrantPlayInEntrySummary = {
       memberId: number | null;
       memberName: string | null;
       pendingName: string | null;
+    }>;
+  } | null;
+  /**
+   * The registrant's team from the predecessor session's league, populated only
+   * when they are not yet on an active declared team for this session so the
+   * first teammate to register gets their prior roster pre-filled.
+   */
+  priorSessionTeam?: {
+    id: number;
+    name: string | null;
+    members: Array<{
+      memberId: number;
+      memberName: string;
+      pendingName: null;
     }>;
   } | null;
   /** Members (other than the registrant) already committed to another active entry team. */
@@ -159,10 +184,93 @@ export type RegistrantPlayInEntrySummary = {
   guaranteeThresholdPoints: number | null;
 };
 
+export function filterPriorSessionTeamMembers(input: {
+  members: Array<{ memberId: number; memberName: string }>;
+  registrantMemberId: number;
+  committedOtherMemberIds: ReadonlySet<number>;
+  teamSize: number;
+}): Array<{ memberId: number; memberName: string; pendingName: null }> {
+  const seen = new Set<number>();
+  let self: { memberId: number; memberName: string; pendingName: null } | null = null;
+  const teammates: Array<{ memberId: number; memberName: string; pendingName: null }> = [];
+  for (const member of input.members) {
+    if (seen.has(member.memberId)) continue;
+    seen.add(member.memberId);
+    if (member.memberId === input.registrantMemberId) {
+      self = { memberId: member.memberId, memberName: member.memberName, pendingName: null };
+      continue;
+    }
+    if (input.committedOtherMemberIds.has(member.memberId)) continue;
+    teammates.push({ memberId: member.memberId, memberName: member.memberName, pendingName: null });
+  }
+  if (teammates.length === 0) return [];
+  const maxTeammates = Math.max(0, input.teamSize - 1);
+  const capped = teammates.slice(0, maxTeammates);
+  return self ? [self, ...capped] : capped;
+}
+
+async function loadPriorSessionPlayInTeam(input: {
+  predecessorLeagueId: number;
+  memberId: number;
+  committedOtherMemberIds: ReadonlySet<number>;
+  teamSize: number;
+}): Promise<NonNullable<RegistrantPlayInEntrySummary['priorSessionTeam']> | null> {
+  const { db, schema } = getDrizzleDb();
+  const [priorTeam] = await db
+    .select({
+      id: schema.leagueTeams.id,
+      name: schema.leagueTeams.name,
+    })
+    .from(schema.teamMembers)
+    .innerJoin(schema.leagueTeams, eq(schema.teamMembers.team_id, schema.leagueTeams.id))
+    .where(
+      and(
+        eq(schema.leagueTeams.league_id, input.predecessorLeagueId),
+        eq(schema.teamMembers.member_id, input.memberId),
+      ),
+    )
+    .orderBy(desc(schema.teamMembers.id))
+    .limit(1);
+  if (!priorTeam) return null;
+
+  const memberRows = await db
+    .select({
+      memberId: schema.teamMembers.member_id,
+      name: schema.members.name,
+      firstName: schema.members.first_name,
+      lastName: schema.members.last_name,
+      email: schema.members.email,
+    })
+    .from(schema.teamMembers)
+    .innerJoin(schema.members, eq(schema.teamMembers.member_id, schema.members.id))
+    .where(eq(schema.teamMembers.team_id, priorTeam.id))
+    .orderBy(asc(schema.teamMembers.id));
+
+  const members = filterPriorSessionTeamMembers({
+    members: memberRows.map((row) => {
+      const fromParts = [row.firstName, row.lastName].filter(Boolean).join(' ').trim();
+      return {
+        memberId: Number(row.memberId),
+        memberName: (fromParts || row.name || row.email || `Member #${row.memberId}`).trim(),
+      };
+    }),
+    registrantMemberId: input.memberId,
+    committedOtherMemberIds: input.committedOtherMemberIds,
+    teamSize: input.teamSize,
+  });
+  if (members.length === 0) return null;
+  return {
+    id: Number(priorTeam.id),
+    name: priorTeam.name ?? null,
+    members,
+  };
+}
+
 /**
  * Evaluates the play-in entry status for a registrant's declared or drafted team.
- * When the registrant is already on a declared team, that team is evaluated;
- * otherwise a hypothetical team is built from the draft roster placements.
+ * When the registrant is already on a declared team, that team is returned as
+ * locked; otherwise the registrant's team from the predecessor session is
+ * returned for pre-filling if they are the first on that team to register.
  */
 export async function evaluateRegistrantPlayInEntry(input: {
   leagueId: number;
@@ -189,7 +297,6 @@ export async function evaluateRegistrantPlayInEntry(input: {
     playInSpotCount: league.playInSpotCount,
   };
 
-  const memberPoints = aggregateMemberPoints(source.points);
   const teams = source.teams;
   const activeTeams = teams.filter((team) => isActiveEntryTeamStatus(team.status));
 
@@ -240,30 +347,15 @@ export async function evaluateRegistrantPlayInEntry(input: {
   }
   const committedOtherMemberIds = [...committedOtherMemberIdSet];
 
-  const evaluationTeams: PlayInTeamForEvaluation[] = teams.map(entryTeamToEvaluationInput);
-  let evaluatedTeam: PlayInEvaluatedTeam | undefined;
-  let evaluation: PlayInLeagueEvaluation;
-  if (existingTeam) {
-    evaluation = evaluatePlayInLeague(config, memberPoints, evaluationTeams);
-    evaluatedTeam = evaluation.teams.find((team) => team.entryTeamId === existingTeam.id);
-  } else {
-    const pendingNames = waitlistRosterEntries(input.pendingTeammateText);
-    const hasDraftRoster = draftedMemberIds.size > 0;
-    const hypothetical: PlayInTeamForEvaluation | null = hasDraftRoster
-      ? {
-          entryTeamId: null,
-          memberIds: [...draftedMemberIds],
-          pendingNameCount: pendingNames.length,
-          status: 'pending',
-        }
+  const priorSessionTeam =
+    !existingTeam && input.memberId != null && league.predecessorLeagueId != null
+      ? await loadPriorSessionPlayInTeam({
+          predecessorLeagueId: league.predecessorLeagueId,
+          memberId: input.memberId,
+          committedOtherMemberIds: committedOtherMemberIdSet,
+          teamSize: config.teamSize,
+        })
       : null;
-    evaluation = evaluatePlayInLeague(
-      config,
-      memberPoints,
-      hypothetical ? [...evaluationTeams, hypothetical] : evaluationTeams
-    );
-    evaluatedTeam = hypothetical ? evaluation.teams.find((team) => team.entryTeamId === null) : undefined;
-  }
 
   return {
     leagueId: input.leagueId,
@@ -283,19 +375,13 @@ export async function evaluateRegistrantPlayInEntry(input: {
           })),
         }
       : null,
+    priorSessionTeam,
     committedOtherMemberIds,
     committedOtherMemberTeams,
-    teamTotalPoints: evaluatedTeam ? pointsHalfToNumber(evaluatedTeam.totalPointsHalf) : null,
-    meetsReturningRule: evaluatedTeam ? evaluatedTeam.meetsReturningRule : null,
-    guaranteed: evaluatedTeam?.guaranteed ?? false,
-    // Prefer the bar this team must beat (excludes the team itself). Fall back to the
-    // league-wide threshold when no evaluated team is available yet.
-    guaranteeThresholdPoints:
-      evaluatedTeam?.guaranteeThresholdHalf != null
-        ? pointsHalfToNumber(evaluatedTeam.guaranteeThresholdHalf)
-        : evaluation.guaranteeThresholdHalf != null
-          ? pointsHalfToNumber(evaluation.guaranteeThresholdHalf)
-          : null,
+    teamTotalPoints: null,
+    meetsReturningRule: null,
+    guaranteed: false,
+    guaranteeThresholdPoints: null,
   };
 }
 
@@ -1085,7 +1171,16 @@ export async function getLeagueEntryReport(leagueId: number): Promise<LeagueEntr
         (left, right) =>
           right.points - left.points || String(left.memberName ?? '').localeCompare(String(right.memberName ?? '')),
       ),
-    teams: reportTeams.sort((left, right) => right.totalPoints - left.totalPoints),
+    teams: reportTeams.sort((left, right) => {
+      const statusOrder: Record<string, number> = {
+        pending: 0,
+        playdown: 1,
+        entered: 2,
+        not_entered: 3,
+        withdrawn: 4,
+      };
+      return (statusOrder[left.status] ?? 9) - (statusOrder[right.status] ?? 9) || left.id - right.id;
+    }),
   };
 }
 
@@ -1314,14 +1409,25 @@ export async function updateLeagueEntryTeamStaff(input: {
     throw new LeagueEntryValidationError({ league: 'League was not found.' });
   }
 
-  if (input.status && !['pending', 'withdrawn'].includes(input.status)) {
+  if (input.status && !['pending', 'playdown', 'withdrawn'].includes(input.status)) {
     throw new LeagueEntryValidationError({
-      status: 'Team status can only be set to pending or withdrawn here; use Grant entry for placement.',
+      status: 'Team status can only be set to pending, playdown, or withdrawn here; use Add to roster for placement.',
     });
   }
-  if (input.status === 'pending' && team.status !== 'withdrawn' && team.status !== 'not_entered' && team.status !== 'pending') {
+  if (input.status === 'playdown' && team.status !== 'pending' && team.status !== 'playdown') {
     throw new LeagueEntryValidationError({
-      status: 'Only withdrawn teams can be reinstated to pending.',
+      status: 'Only pending teams can be added to the play-in.',
+    });
+  }
+  if (
+    input.status === 'pending' &&
+    team.status !== 'withdrawn' &&
+    team.status !== 'not_entered' &&
+    team.status !== 'playdown' &&
+    team.status !== 'pending'
+  ) {
+    throw new LeagueEntryValidationError({
+      status: 'Only withdrawn or play-in teams can be set back to pending.',
     });
   }
 

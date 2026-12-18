@@ -8,6 +8,7 @@ import {
   cancelWaitlistOffer,
   declineWaitlistOffer,
   getWaitlistManagerById,
+  listWaitlistAuditHistory,
   listWaitlistsOverview,
   moveWaitlistEntryToBottom,
   removeWaitlistEntry,
@@ -80,6 +81,12 @@ const offerParamsSchema = z.object({ offerId: z.coerce.number().int().positive()
 const listQuerySchema = z.object({ sessionId: z.coerce.number().int().positive().optional() });
 const detailQuerySchema = z.object({
   placementLeagueId: z.coerce.number().int().positive().optional(),
+});
+const auditHistoryQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().max(100).optional(),
+  type: z.string().trim().min(1).optional(),
+  order: z.enum(['asc', 'desc']).optional(),
 });
 const reasonSchema = z.object({ reason: z.string().min(1) });
 const teamRosterPlacementSchema = z.object({
@@ -207,6 +214,24 @@ export async function waitlistRoutes(fastify: FastifyInstance): Promise<void> {
       }
     },
   );
+
+  fastify.get('/waitlists/:waitlistId/audit-events', { schema: { tags: ['waitlists'] } }, async (request, reply) => {
+    if (!requireWaitlistView(request, reply)) return;
+    try {
+      const params = waitlistIdParamsSchema.parse(request.params);
+      const query = auditHistoryQuerySchema.parse(request.query);
+      return await listWaitlistAuditHistory({
+        waitlistId: params.waitlistId,
+        page: query.page,
+        pageSize: query.pageSize,
+        eventType: query.type,
+        order: query.order,
+      });
+    } catch (error) {
+      if (handleWaitlistError(reply, error)) return;
+      throw error;
+    }
+  });
 
   fastify.get('/waitlists/:waitlistId', { schema: { tags: ['waitlists'] } }, async (request, reply) => {
     if (!requireWaitlistView(request, reply)) return;

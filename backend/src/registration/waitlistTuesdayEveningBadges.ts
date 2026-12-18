@@ -19,9 +19,7 @@ export function isTuesdayEveningLeague(league: { isPlayInBased?: boolean | numbe
 }
 
 /**
- * Stored `playdown` is rare; during registration teams stay `pending` and the
- * play-in evaluation projects `projected_playdown` or `ineligible_single_returner`
- * (ineligible for an auto-berth, so they must play down).
+ * Teams explicitly moved into the play-in ("Add to play-in") carry status `playdown`.
  */
 export function isTuesdayPlaydownTeam(team: {
   status: string;
@@ -30,11 +28,7 @@ export function isTuesdayPlaydownTeam(team: {
   if (team.status === 'withdrawn' || team.status === 'not_entered' || team.status === 'entered') {
     return false;
   }
-  return (
-    team.status === 'playdown' ||
-    team.projectedStatus === 'projected_playdown' ||
-    team.projectedStatus === 'ineligible_single_returner'
-  );
+  return team.status === 'playdown';
 }
 
 /**

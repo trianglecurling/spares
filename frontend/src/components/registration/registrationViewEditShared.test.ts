@@ -43,6 +43,8 @@ import {
   undecidedContinuingSabbaticalIds,
   undecidedPriorLeagueIds,
   updatePriorityRoster,
+  tuesdayBackupWaitlistOptions,
+  initialTuesdayBackupWaitlistId,
   type LeaguePriorityInput,
   type RegistrationLeagueCatalogPayload,
 } from './leaguePriorityShared';
@@ -51,6 +53,7 @@ import {
   leagueScheduleText,
   shouldShowLeaguePriorityIntro,
   editValidationErrorMessage,
+  formatReviewMembershipLabel,
   type ContinuingSabbaticalSummary,
   type LeagueCatalogItem,
   type RegistrationByotDeclaredTeamSummary,
@@ -373,6 +376,99 @@ describe('seeding the priority list', () => {
     });
   });
 
+  test('pre-fills a play-in team roster from last session when the registrant is the first to register', () => {
+    const priorOnlySummary: RegistrationPlayInEntrySummary = {
+      ...existingPlayInSummary(),
+      onExistingTeam: false,
+      existingTeam: null,
+      priorSessionTeam: {
+        id: 77,
+        name: 'Team Alex',
+        members: [
+          { memberId: 100, memberName: 'Alex', pendingName: null },
+          { memberId: 21, memberName: 'Blair', pendingName: null },
+          { memberId: 22, memberName: 'Casey', pendingName: null },
+          { memberId: 23, memberName: 'Devon', pendingName: null },
+        ],
+      },
+    };
+    const priorities = hydratePriorityList(
+      {
+        ...basePayload,
+        priorSeasonLeagueIds: [5],
+        playInEntry: { 5: priorOnlySummary },
+      },
+      { registrantMemberId: 100 },
+    );
+    expect(priorities).toEqual([
+      {
+        leagueId: 5,
+        priorityRank: 1,
+        teamRosterPlacements: [{ memberId: 21 }, { memberId: 22 }, { memberId: 23 }],
+        byotTeammateText: null,
+      },
+    ]);
+  });
+
+  test('does not overwrite a saved play-in roster with last session team', () => {
+    const priorOnlySummary: RegistrationPlayInEntrySummary = {
+      ...existingPlayInSummary(),
+      onExistingTeam: false,
+      existingTeam: null,
+      priorSessionTeam: {
+        id: 77,
+        name: 'Team Alex',
+        members: [
+          { memberId: 100, memberName: 'Alex', pendingName: null },
+          { memberId: 21, memberName: 'Blair', pendingName: null },
+          { memberId: 22, memberName: 'Casey', pendingName: null },
+        ],
+      },
+    };
+    const saved = [
+      {
+        leagueId: 5,
+        priorityRank: 1,
+        teamRosterPlacements: [{ memberId: 30 }, { memberId: 31 }],
+        byotTeammateText: null,
+      },
+    ];
+    expect(
+      hydratePriorityList(
+        {
+          ...basePayload,
+          priorities: saved,
+          playInEntry: { 5: priorOnlySummary },
+        },
+        { registrantMemberId: 100 },
+      ),
+    ).toEqual(saved);
+  });
+
+  test('keeps locked existing team instead of prior-session prefill when a teammate registered first', () => {
+    const priorities = hydratePriorityList(
+      {
+        ...basePayload,
+        priorSeasonLeagueIds: [5],
+        playInEntry: {
+          5: {
+            ...existingPlayInSummary(),
+            priorSessionTeam: {
+              id: 77,
+              name: 'Old Team',
+              members: [
+                { memberId: 100, memberName: 'Alex', pendingName: null },
+                { memberId: 99, memberName: 'Old Teammate', pendingName: null },
+              ],
+            },
+          },
+        },
+      },
+      { registrantMemberId: 100 },
+    );
+    expect(priorities[0]?.teamRosterPlacements).toEqual([{ memberId: 21 }, { memberId: 100 }]);
+  });
+
   test('an existing doubles team seeds the league onto an empty list', () => {
     expect(
       seedPriorityList({
@@ -406,6 +502,78 @@ describe('seeding the priority list', () => {
         byotTeammateText: null,
       },
     ]);
+  });
+
+  test('pre-fills an empty doubles roster from the prior-session team when no partner has registered yet', () => {
+    const priorOnlyDoubles = {
+      leagueId: 4,
+      teamSize: 2,
+      onExistingTeam: false,
+      existingTeam: null,
+      priorSessionTeam: {
+        id: 88,
+        name: 'Prior Doubles',
+        members: [
+          { memberId: 100, memberName: 'Alex', pendingName: null },
+          { memberId: 42, memberName: 'Partner Pat', pendingName: null },
+        ],
+      },
+      committedOtherMemberIds: [],
+      committedOtherMemberTeams: [],
+    };
+    const priorities = hydratePriorityList(
+      {
+        ...basePayload,
+        priorSeasonLeagueIds: [4],
+        byotEntry: { 4: priorOnlyDoubles },
+      },
+      { registrantMemberId: 100 },
+    );
+    expect(priorities).toEqual([
+      {
+        leagueId: 4,
+        priorityRank: 1,
+        teamRosterPlacements: [{ memberId: 42 }],
+        byotTeammateText: null,
+      },
+    ]);
+  });
+
+  test('does not overwrite a saved doubles roster with the prior-session team', () => {
+    const priorOnlyDoubles = {
+      leagueId: 4,
+      teamSize: 2,
+      onExistingTeam: false,
+      existingTeam: null,
+      priorSessionTeam: {
+        id: 88,
+        name: 'Prior Doubles',
+        members: [
+          { memberId: 100, memberName: 'Alex', pendingName: null },
+          { memberId: 42, memberName: 'Partner Pat', pendingName: null },
+        ],
+      },
+      committedOtherMemberIds: [],
+      committedOtherMemberTeams: [],
+    };
+    const saved = [
+      {
+        leagueId: 4,
+        priorityRank: 1,
+        teamRosterPlacements: [{ memberId: 77 }],
+        byotTeammateText: null,
+      },
+    ];
+    expect(
+      hydratePriorityList(
+        {
+          ...basePayload,
+          priorities: saved,
+          byotEntry: { 4: priorOnlyDoubles },
+        },
+        { registrantMemberId: 100 },
+      ),
+    ).toEqual(saved);
   });
 
   test('an existing doubles team does not overwrite a roster the registrant already declared', () => {
@@ -662,6 +830,23 @@ describe('guarantee labels shown while reordering', () => {
     expect(result.guaranteedCount).toBe(2);
   });
 
+  test('a quota-exempt returning league gets guaranteed return alongside two regular returning leagues', () => {
+    const junior = catalogLeague({ id: 10, name: 'Junior Competitive', exemptFromReturnQuota: true });
+    const result = evaluate({
+      priorities: ranked(10, 1, 2),
+      desiredLeagueCount: 3,
+      returnRightLeagueIds: [10, 1, 2],
+      leagues: [...allLeagues, junior],
+    });
+    expect(result.entries.map((entry) => entry.label)).toEqual([
+      'guaranteed_return',
+      'guaranteed_return',
+      'guaranteed_return',
+    ]);
+    expect(result.guaranteedCount).toBe(3);
+    expect(result.quotaGuaranteedCount).toBe(2);
+  });
+
   test('an unused guarantee is spent lower down as a fallback', () => {
     const result = evaluate({ priorities: ranked(3, 2, 1), desiredLeagueCount: 3, returnRightLeagueIds: [1] });
     expect(result.entries.map((entry) => entry.label)).toEqual(['waitlisted', 'waitlisted', 'guaranteed_fallback']);
@@ -730,8 +915,15 @@ describe('guarantee labels shown while reordering', () => {
     expect(result.maximumLeagueFeeMinor).toBe(15000);
   });
 
-  test('a play-in league is guaranteed only when its declared team clears the bar', () => {
-    const priorities: LeaguePriorityInput[] = [
+  test('a valid play-in league entry gets the Tuesday League Rules chip', () => {
+    const threePlayers: LeaguePriorityInput[] = [
+      {
+        leagueId: 5,
+        priorityRank: 1,
+        teamRosterPlacements: [{ memberId: 100 }, { memberId: 101 }, { memberId: 102 }],
+      },
+    ];
+    const fourPlayers: LeaguePriorityInput[] = [
       {
         leagueId: 5,
         priorityRank: 1,
@@ -739,11 +931,13 @@ describe('guarantee labels shown while reordering', () => {
       },
     ];
     expect(
-      evaluate({ priorities, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: true } } }).entries[0]?.label,
-    ).toBe('guaranteed_return');
+      evaluate({ priorities: threePlayers, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: false } } }).entries[0]
+        ?.label,
+    ).toBe('play_in_rules_dependent');
     expect(
-      evaluate({ priorities, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: false } } }).entries[0]?.label,
-    ).toBe('subject_to_availability');
+      evaluate({ priorities: fourPlayers, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: true } } }).entries[0]
+        ?.label,
+    ).toBe('play_in_rules_dependent');
   });
 
   test('a play-in league with an incomplete team awaits roster entry', () => {
@@ -866,7 +1060,9 @@ describe('guarantee labels shown while reordering', () => {
 
   test('every label has readable chip text', () => {
     expect(guaranteeChipLabel('guaranteed_return')).toBe('Guaranteed return');
-    expect(guaranteeChipLabel('guaranteed_return', playInLeague)).toBe('Guaranteed entry');
+    expect(guaranteeChipLabel('play_in_rules_dependent', playInLeague)).toBe(
+      'Entry depends on Tuesday League Rules',
+    );
     expect(guaranteeChipLabel('awaiting_roster_entry')).toBe('Awaiting roster entry');
     expect(guaranteeChipLabel('guaranteed_fallback')).toBe('Guaranteed fallback');
     expect(leagueCatalogAvailabilityLabel({ openSpotCount: 4, activeWaitlistEntryCount: 0 })).toBe(
@@ -901,7 +1097,9 @@ describe('guarantee labels shown while reordering', () => {
     expect(rosterGuaranteeChipLabel('subject_to_availability', 1, playInLeague)).toBe(
       'Subject to availability (1st priority)',
     );
-    expect(rosterGuaranteeChipLabel('guaranteed_return', 1, playInLeague)).toBe('Guaranteed entry');
+    expect(rosterGuaranteeChipLabel('play_in_rules_dependent', 1, playInLeague)).toBe(
+      'Entry depends on Tuesday League Rules',
+    );
   });
 
   test('a non-play-in BYOT guaranteed return adds an asterisk and teammate-priority footnote', () => {
@@ -914,7 +1112,9 @@ describe('guarantee labels shown while reordering', () => {
     });
     expect(guaranteeChipLabel('guaranteed_return', teamLeague)).toBe('Guaranteed return*');
     expect(guaranteeChipLabel('guaranteed_return', teamsByot)).toBe('Guaranteed return*');
-    expect(guaranteeChipLabel('guaranteed_return', playInLeague)).toBe('Guaranteed entry');
+    expect(guaranteeChipLabel('play_in_rules_dependent', playInLeague)).toBe(
+      'Entry depends on Tuesday League Rules',
+    );
     expect(guaranteeChipLabel('guaranteed_fallback', teamLeague)).toBe('Guaranteed fallback');
     expect(byotGuaranteedReturnFootnote(teamLeague)).toBe(
       '* Doubles partner must also choose this league as their first or second priority.',
@@ -1174,24 +1374,25 @@ describe('sabbatical-only last-session choices', () => {
   test('lists only sabbatical-eligible last-session leagues', () => {
     expect(
       sabbaticalEligiblePriorLeagues({
-        priorSeasonLeagueIds: [1, 4, 2],
+        priorSeasonLeagueIds: [1, 4, 5, 2],
         leagues: allLeagues,
       }).map((league) => league.id),
-    ).toEqual([1, 2]);
+    ).toEqual([1, 4, 2]);
     expect(isSabbaticalEligibleLeague(standardA)).toBe(true);
-    expect(isSabbaticalEligibleLeague(teamLeague)).toBe(false);
+    expect(isSabbaticalEligibleLeague(teamLeague)).toBe(true);
+    expect(isSabbaticalEligibleLeague(playInLeague)).toBe(false);
   });
 
   test('defaults continuing sabbaticals to extend and drops ineligible last-session leagues', () => {
     expect(
       defaultSabbaticalOnlyDecisions({
-        priorSeasonLeagueIds: [1, 4],
+        priorSeasonLeagueIds: [1, 5],
         priorLeagueDecisions: [],
         continuingSabbaticals: [continuing({ leagueId: 10 }), continuing({ leagueId: 11 })],
         leagues: allLeagues,
       }),
     ).toEqual([
-      { leagueId: 4, decision: 'drop' },
+      { leagueId: 5, decision: 'drop' },
       { leagueId: 10, decision: 'sabbatical' },
       { leagueId: 11, decision: 'sabbatical' },
     ]);
@@ -1234,7 +1435,7 @@ describe('incomplete play-in roster confirmation', () => {
           {
             leagueId: 5,
             priorityRank: 1,
-            teamRosterPlacements: [{ memberId: 100 }, { memberId: 101 }],
+            teamRosterPlacements: [{ memberId: 100 }, { memberId: 101 }, { memberId: 102 }],
           },
         ],
         allLeagues,
@@ -1367,6 +1568,58 @@ describe('league schedule text', () => {
   });
 });
 
+describe('formatReviewMembershipLabel', () => {
+  test('indicates active season regular membership', () => {
+    expect(
+      formatReviewMembershipLabel({
+        membershipOption: 'regular',
+        existingSeasonMembership: 'regular',
+        seasonName: '2026-27',
+      }),
+    ).toBe('Current 2026-27 member');
+  });
+
+  test('indicates lifetime membership', () => {
+    expect(
+      formatReviewMembershipLabel({
+        membershipOption: 'regular',
+        hasLifetimeMembership: true,
+        seasonName: '2026-27',
+      }),
+    ).toBe('Lifetime member');
+  });
+
+  test('indicates active social membership and social-to-regular upgrade', () => {
+    expect(
+      formatReviewMembershipLabel({
+        membershipOption: 'social',
+        existingSeasonMembership: 'social',
+        seasonName: '2026-27',
+      }),
+    ).toBe('Social membership (current 2026-27 member)');
+    expect(
+      formatReviewMembershipLabel({
+        membershipOption: 'regular',
+        existingSeasonMembership: 'social',
+        seasonName: '2026-27',
+      }),
+    ).toBe('Regular membership (upgrading from current 2026-27 social membership)');
+  });
+
+  test('shows selected membership option when no active membership exists', () => {
+    expect(formatReviewMembershipLabel({ membershipOption: 'regular', seasonName: '2026-27' })).toBe(
+      'Regular membership',
+    );
+    expect(formatReviewMembershipLabel({ membershipOption: 'social', seasonName: '2026-27' })).toBe(
+      'Social membership',
+    );
+    expect(formatReviewMembershipLabel({ membershipOption: 'none', seasonName: '2026-27' })).toBe('None');
+    expect(formatReviewMembershipLabel({ membershipOption: 'junior_recreational', seasonName: '2026-27' })).toBe(
+      'Junior Recreational',
+    );
+  });
+});
+
 describe('editValidationErrorMessage', () => {
   test('shows membership payment detail messages instead of the generic envelope', () => {
     const error = new AxiosError('Request failed');
@@ -1385,5 +1638,150 @@ describe('editValidationErrorMessage', () => {
     expect(editValidationErrorMessage(error, 'Unable to submit registration.')).toBe(
       'Add at least one league to your priority list to continue with league play.',
     );
+  });
+});
+
+describe('Tuesday Evening Backup League Waitlist helpers', () => {
+  test('filters eligible waitlists, excludes confirmed/play-in/unjoined-BYOT, and puts existing waitlists first', () => {
+    const tuesday = catalogLeague({ id: 10, name: 'Tuesday Evening', isPlayInBased: true, allowsWaitlist: false, waitlistId: null });
+    const monday = catalogLeague({ id: 1, name: 'Monday', allowsWaitlist: true, waitlistId: 101 });
+    const wednesday = catalogLeague({ id: 2, name: 'Wednesday', allowsWaitlist: true, waitlistId: 102 });
+    const thursday = catalogLeague({ id: 3, name: 'Thursday', allowsWaitlist: true, waitlistId: 103 });
+    const doublesNew = catalogLeague({ id: 4, name: 'Sunday Doubles', leagueType: 'bring_your_own_team', format: 'doubles', allowsWaitlist: true, waitlistId: 104 });
+    const doublesJoined = catalogLeague({ id: 5, name: 'Friday Doubles', leagueType: 'bring_your_own_team', format: 'doubles', allowsWaitlist: true, waitlistId: 105 });
+    const noWaitlist = catalogLeague({ id: 6, name: 'Daytime', allowsWaitlist: false, waitlistId: null });
+
+    const eligibleLeagues = [tuesday, monday, wednesday, thursday, doublesNew, doublesJoined, noWaitlist];
+    const evaluation = evaluatePriorityList({
+      priorities: [
+        { leagueId: 10, priorityRank: 1 },
+        { leagueId: 1, priorityRank: 2 },
+      ],
+      leagues: eligibleLeagues,
+      desiredLeagueCount: 2,
+      returnRightLeagueIds: [1],
+      priorLeagueDecisions: [],
+      registrantMemberId: 1,
+    });
+
+    const options = tuesdayBackupWaitlistOptions({
+      eligibleLeagues,
+      evaluation,
+      existingWaitlistEntries: [
+        { waitlistId: 103, leagueId: 3, status: 'active', position: 5, queueTotal: 20 },
+        { waitlistId: 105, leagueId: 5, status: 'active', position: 2, queueTotal: 10 },
+      ],
+      currentTopWaitlistId: 105,
+    });
+
+    // Monday (id 1) is excluded because it's guaranteed_return; Tuesday is play-in;
+    // doublesNew (104) is unjoined BYOT; Daytime has no waitlist.
+    // Existing waitlists come first with currentTopWaitlistId (105) at index 0.
+    expect(options.map((opt) => ({ waitlistId: opt.waitlistId, isExisting: opt.isExisting, isCurrentTop: opt.isCurrentTop }))).toEqual([
+      { waitlistId: 105, isExisting: true, isCurrentTop: true },
+      { waitlistId: 103, isExisting: true, isCurrentTop: false },
+      { waitlistId: 102, isExisting: false, isCurrentTop: false },
+    ]);
+  });
+
+  test('pre-selects saved or current #1 waitlist when on waitlists, or null when on none', () => {
+    const existingOptions = [
+      { waitlistId: 105, leagueId: 5, leagueName: 'Friday Doubles', isExisting: true, isCurrentTop: true, isByot: true, position: 2, queueTotal: 10 },
+      { waitlistId: 103, leagueId: 3, leagueName: 'Thursday', isExisting: true, isCurrentTop: false, isByot: false, position: 5, queueTotal: 20 },
+      { waitlistId: 102, leagueId: 2, leagueName: 'Wednesday', isExisting: false, isCurrentTop: false, isByot: false, position: null, queueTotal: null },
+    ];
+    expect(
+      initialTuesdayBackupWaitlistId({ savedWaitlistId: null, currentTopWaitlistId: 105, options: existingOptions }),
+    ).toBe(105);
+    expect(
+      initialTuesdayBackupWaitlistId({ savedWaitlistId: 102, currentTopWaitlistId: 105, options: existingOptions }),
+    ).toBe(102);
+
+    const noExistingOptions = [
+      { waitlistId: 102, leagueId: 2, leagueName: 'Wednesday', isExisting: false, isCurrentTop: false, isByot: false, position: null, queueTotal: null },
+    ];
+    expect(
+      initialTuesdayBackupWaitlistId({ savedWaitlistId: null, currentTopWaitlistId: null, options: noExistingOptions }),
+    ).toBeNull();
+  });
+
+  test('doubles team sabbaticals are eligible, waive guarantee for new doubles pairs, and stay visible in sabbaticalListEntries', () => {
+    const doublesLeague: LeagueCatalogItem = {
+      id: 4,
+      name: 'Sunday Doubles',
+      leagueType: 'bring_your_own_team',
+      format: 'doubles',
+      allowsSabbatical: true,
+      allowsWaitlist: true,
+      isPlayInBased: false,
+      registrationFeeMinor: 12000,
+      capacityValue: 16,
+      openSpotCount: 0,
+      activeWaitlistEntryCount: 0,
+    };
+    const fourPersonByot: LeagueCatalogItem = {
+      ...doublesLeague,
+      id: 5,
+      name: 'Thursday BYOT',
+      format: 'teams',
+    };
+
+    expect(isSabbaticalEligibleLeague(doublesLeague)).toBe(true);
+    expect(isSabbaticalEligibleLeague(fourPersonByot)).toBe(false);
+
+    // John keeps his team sabbatical and registers a different doubles team (John + Mike) -> waitlisted, not guaranteed.
+    const johnEval = evaluatePriorityList({
+      priorities: [{ leagueId: 4, priorityRank: 1, teamRosterPlacements: [{ memberId: 3 }] }],
+      leagues: [doublesLeague],
+      desiredLeagueCount: 1,
+      returnRightLeagueIds: [4],
+      returnEligibleMemberIdsByLeagueId: { 4: [1, 2, 3] },
+      priorLeagueDecisions: [{ leagueId: 4, decision: 'sabbatical' }],
+      registrantMemberId: 1,
+      registrationState: 'priority',
+    });
+    expect(johnEval.entries[0]?.label).toBe('waitlisted');
+
+    // Sara has a partner-registered team sabbatical and registers with Bob -> waitlisted, not guaranteed.
+    const saraEval = evaluatePriorityList({
+      priorities: [{ leagueId: 4, priorityRank: 1, teamRosterPlacements: [{ memberId: 3 }] }],
+      leagues: [doublesLeague],
+      desiredLeagueCount: 1,
+      returnRightLeagueIds: [4],
+      returnEligibleMemberIdsByLeagueId: { 4: [3] },
+      priorLeagueDecisions: [],
+      teamSabbaticalsAlreadyRegistered: [
+        {
+          sabbaticalId: 99,
+          leagueId: 4,
+          leagueName: 'Sunday Doubles',
+          partnerMemberId: 1,
+          partnerName: 'John Smith',
+          registeredByMemberId: 1,
+          registeredByName: 'John Smith',
+        },
+      ],
+      registrantMemberId: 2,
+      registrationState: 'priority',
+    });
+    expect(saraEval.entries[0]?.label).toBe('waitlisted');
+
+    // John's indicated sabbatical card remains visible in sabbaticalListEntries even when Sunday Doubles is on priorities.
+    const entries = sabbaticalListEntries({
+      continuingSabbaticals: [],
+      priorLeagueDecisions: [{ leagueId: 4, decision: 'sabbatical' }],
+      priorities: [{ leagueId: 4, priorityRank: 1, teamRosterPlacements: [{ memberId: 3 }] }],
+      leagues: [doublesLeague],
+      defaultSabbaticalFeeMinor: 2000,
+      priorDoublesPartnerByLeagueId: { 4: { memberId: 2, name: 'Sara Jones' } },
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      leagueId: 4,
+      kind: 'indicated',
+      isDoublesTeam: true,
+      partnerMemberId: 2,
+      partnerName: 'Sara Jones',
+    });
   });
 });

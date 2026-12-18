@@ -12,7 +12,125 @@ export type ContinuingSabbaticalSummary = {
   canExtend: boolean;
   extensionBlockedMessage: string | null;
   sabbaticalFeeMinor: number;
+  partnerMemberId?: number | null;
+  partnerName?: string | null;
 };
+
+export type TeamSabbaticalAlreadyRegisteredSummary = {
+  sabbaticalId: number;
+  leagueId: number;
+  leagueName: string;
+  partnerMemberId: number | null;
+  partnerName: string | null;
+  registeredByMemberId: number | null;
+  registeredByName: string | null;
+};
+
+export function isDoublesTeamSabbaticalLeague(
+  league: Pick<LeagueConfig, 'leagueType' | 'format' | 'allowsSabbatical'> | null | undefined,
+): boolean {
+  return (
+    league != null &&
+    league.leagueType === 'bring_your_own_team' &&
+    league.format === 'doubles' &&
+    league.allowsSabbatical === true
+  );
+}
+
+/**
+ * Returns an active doubles team sabbatical for `league` in the current session
+ * that was already registered by the teammate (or staff), i.e. not owned as an
+ * editable sabbatical selection on the registrant's own current registration.
+ */
+export function findAlreadyRegisteredTeamSabbatical(
+  context: RegistrationContext,
+  league: Pick<LeagueConfig, 'id' | 'leagueType' | 'format' | 'allowsSabbatical'>,
+): ExistingSabbatical | undefined {
+  if (!isDoublesTeamSabbaticalLeague(league)) return undefined;
+  return context.existingSabbaticals.find((sabbatical) => {
+    if (sabbatical.currentLeagueId !== league.id) return false;
+    if (sabbatical.status !== 'active' && sabbatical.status !== 'staff_overridden') return false;
+    if (
+      context.currentRegistrationId != null &&
+      sabbatical.sourceRegistrationId != null &&
+      sabbatical.sourceRegistrationId === context.currentRegistrationId
+    ) {
+      return false;
+    }
+    if (
+      context.currentRegistrationId == null &&
+      sabbatical.memberId != null &&
+      context.registrant.memberId != null &&
+      sabbatical.memberId === context.registrant.memberId &&
+      context.selections.some(
+        (selection) => selection.selectionType === 'sabbatical' && selection.leagueId === league.id,
+      )
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export type ContinuingDoublesSabbaticalReturn = {
+  sabbatical: ExistingSabbatical;
+  partnerMemberId: number;
+  partnerName: string | null;
+};
+
+/**
+ * Returns the continuing doubles sabbatical partner when the registrant holds
+ * a prior-session doubles sabbatical for `league` (and no current-session team
+ * sabbatical has already been registered by a partner).
+ */
+export function findContinuingDoublesSabbaticalForReturn(
+  context: RegistrationContext,
+  league: LeagueConfig,
+): ContinuingDoublesSabbaticalReturn | null {
+  if (!isDoublesTeamSabbaticalLeague(league)) return null;
+  if (findAlreadyRegisteredTeamSabbatical(context, league)) return null;
+  const playedPredecessor =
+    league.predecessorLeagueId != null && context.participatedLeagueIds.includes(league.predecessorLeagueId);
+  if (playedPredecessor) return null;
+  const sabbatical = findRelevantSabbatical(context, league);
+  if (!sabbatical || sabbatical.currentLeagueId === league.id) return null;
+  const registrantId = context.registrant.memberId ?? null;
+  const partnerMemberId =
+    registrantId != null && sabbatical.memberId === registrantId
+      ? sabbatical.partnerMemberId ?? null
+      : sabbatical.memberId ?? sabbatical.partnerMemberId ?? null;
+  if (partnerMemberId == null) return null;
+  return {
+    sabbatical,
+    partnerMemberId,
+    partnerName: sabbatical.partnerName ?? null,
+  };
+}
+
+export function listTeamSabbaticalsAlreadyRegistered(
+  context: RegistrationContext,
+): TeamSabbaticalAlreadyRegisteredSummary[] {
+  const summaries: TeamSabbaticalAlreadyRegisteredSummary[] = [];
+  for (const league of Object.values(context.leagues)) {
+    const sabbatical = findAlreadyRegisteredTeamSabbatical(context, league);
+    if (!sabbatical) continue;
+    const registrantId = context.registrant.memberId ?? null;
+    const otherPartnerId =
+      registrantId != null && sabbatical.memberId === registrantId
+        ? sabbatical.partnerMemberId ?? null
+        : sabbatical.memberId ?? sabbatical.partnerMemberId ?? null;
+    summaries.push({
+      sabbaticalId: sabbatical.id,
+      leagueId: league.id,
+      leagueName: league.name,
+      partnerMemberId: otherPartnerId,
+      partnerName: sabbatical.partnerName ?? null,
+      registeredByMemberId: sabbatical.memberId ?? null,
+      registeredByName: sabbatical.registeredByName ?? sabbatical.partnerName ?? null,
+    });
+  }
+  return summaries.sort((a, b) => a.leagueName.localeCompare(b.leagueName));
+}
 
 export function isActiveSabbaticalRecord(sabbatical: ExistingSabbatical): boolean {
   return sabbatical.status === 'active' || sabbatical.status === 'staff_overridden' || sabbatical.status === 'returning';
@@ -35,6 +153,7 @@ export function leagueRequiresPriorSessionDecision(
   league: LeagueConfig,
 ): boolean {
   if (context.registrationState !== 'priority') return false;
+  if (findAlreadyRegisteredTeamSabbatical(context, league)) return false;
   const playedPredecessor =
     league.predecessorLeagueId != null && context.participatedLeagueIds.includes(league.predecessorLeagueId);
   const continuingSabbatical = findRelevantSabbatical(context, league) !== undefined;
@@ -50,6 +169,7 @@ export function listContinuingSabbaticalSummaries(context: RegistrationContext):
 
   const summaries: ContinuingSabbaticalSummary[] = [];
   for (const league of Object.values(context.leagues)) {
+    if (findAlreadyRegisteredTeamSabbatical(context, league)) continue;
     const sabbatical = findRelevantSabbatical(context, league);
     if (!sabbatical) continue;
 
@@ -64,6 +184,12 @@ export function listContinuingSabbaticalSummaries(context: RegistrationContext):
       staffOverrideSabbaticalDuration: context.staffOverrideSabbaticalDuration,
     });
 
+    const registrantId = context.registrant.memberId ?? null;
+    const otherPartnerId =
+      registrantId != null && sabbatical.memberId === registrantId
+        ? sabbatical.partnerMemberId ?? null
+        : sabbatical.memberId ?? sabbatical.partnerMemberId ?? null;
+
     summaries.push({
       sabbaticalId: sabbatical.id,
       leagueId: league.id,
@@ -75,6 +201,8 @@ export function listContinuingSabbaticalSummaries(context: RegistrationContext):
         ? null
         : durationCheck.blockedMessage ?? 'The configured sabbatical duration limit has been reached for this league.',
       sabbaticalFeeMinor: context.priceConfig.sabbaticalFeeMinor,
+      partnerMemberId: otherPartnerId,
+      partnerName: sabbatical.partnerName ?? null,
     });
   }
 
@@ -87,6 +215,7 @@ function hasGuaranteedReturnToSabbaticalLeague(context: RegistrationContext): bo
   return Object.values(context.leagues).some(
     (league) =>
       league.allowsSabbatical &&
+      !findAlreadyRegisteredTeamSabbatical(context, league) &&
       league.predecessorLeagueId != null &&
       context.participatedLeagueIds.includes(league.predecessorLeagueId),
   );

@@ -244,6 +244,32 @@ export default function PriorityRosterField({
     [addedPendingNames, removePendingName],
   );
 
+  const isFullyLocked = teammateCapacity === 0 && (lockPlayInTeamMembers?.length ?? 0) > 0;
+
+  if (isFullyLocked) {
+    return (
+      <div className="space-y-2" role="group" aria-label={`Team roster for ${league.name}`}>
+        <div>
+          <div className="app-label">Team roster</div>
+          {helperText ? <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">{helperText}</p> : null}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {lockedPills.map((pill) => (
+            <div
+              key={pill.key}
+              className="flex items-center rounded-full bg-gray-100 px-3 py-1 text-sm text-gray-900 dark:bg-gray-700 dark:text-gray-100"
+            >
+              <span>{pill.label}</span>
+              {pill.detail ? (
+                <span className="ml-1 text-gray-500 dark:text-gray-400">{pill.detail}</span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <FormField
       label="Team roster"

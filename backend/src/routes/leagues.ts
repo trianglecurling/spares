@@ -52,6 +52,7 @@ import {
   type LeagueExtraDrawInput,
 } from '../utils/leagueSchedule.js';
 import { invalidatePlayInEvaluationCache } from '../registration/playInEvaluationCache.js';
+import { normalizeAdditionalRulesUrl, storedAdditionalRulesUrl } from '../utils/additionalRulesUrl.js';
 
 
 const leaguesListQuerySchemaJson = {
@@ -206,6 +207,7 @@ const updateLeagueSchema = z.object({
   allowsWaitlist: z.boolean().optional(),
   isPlayInBased: z.boolean().optional(),
   isJuniorRecreational: z.boolean().optional(),
+  exemptFromReturnQuota: z.boolean().optional(),
   playInSpotCount: z.preprocess(preprocessRoundFiniteInt, z.number().int().min(0).max(100).optional()),
   allowsSabbatical: z.boolean().optional(),
   allowsDropIns: z.boolean().optional(),
@@ -216,6 +218,7 @@ const updateLeagueSchema = z.object({
   predecessorLeagueId: z.preprocess(preprocessRoundFiniteInt, z.number().int().positive().nullable().optional()),
   successorLeagueId: z.preprocess(preprocessRoundFiniteInt, z.number().int().positive().nullable().optional()),
   publicNotes: z.string().nullable().optional(),
+  additionalRulesUrl: z.string().max(2048).nullable().optional(),
   teamFormation: z.enum(['coordinator', 'skips_draft']).optional(),
   drawDurationMinutes: drawDurationMinutesSchema.optional(),
   icePrepMinutes: icePrepMinutesListSchema.optional(),
@@ -514,6 +517,7 @@ function mapLeagueResponse(
     waitlist_id?: number | null;
     is_play_in_based?: number | boolean;
     is_junior_recreational?: number | boolean;
+    exempt_from_return_quota?: number | boolean;
     play_in_spot_count?: number | null;
     allows_sabbatical?: number | boolean;
     allows_drop_ins?: number | boolean;
@@ -522,6 +526,7 @@ function mapLeagueResponse(
     predecessor_league_id?: number | null;
     successor_league_id?: number | null;
     public_notes?: string | null;
+    additional_rules_url?: string | null;
     team_formation?: 'coordinator' | 'skips_draft';
     draw_duration_minutes?: number | null;
   };
@@ -553,6 +558,7 @@ function mapLeagueResponse(
     waitlistId: row.waitlist_id ?? null,
     isPlayInBased: toBool(row.is_play_in_based ?? 0),
     isJuniorRecreational: toBool(row.is_junior_recreational ?? 0),
+    exemptFromReturnQuota: toBool(row.exempt_from_return_quota ?? 0),
     playInSpotCount: row.play_in_spot_count ?? 2,
     allowsSabbatical: toBool(row.allows_sabbatical ?? 1),
     allowsDropIns: toBool(row.allows_drop_ins ?? 0),
@@ -563,6 +569,7 @@ function mapLeagueResponse(
     predecessorLeagueId: row.predecessor_league_id ?? null,
     successorLeagueId: row.successor_league_id ?? null,
     publicNotes: row.public_notes?.trim() || null,
+    additionalRulesUrl: storedAdditionalRulesUrl(row.additional_rules_url),
     teamFormation: row.team_formation ?? 'coordinator',
     drawDurationMinutes:
       row.draw_duration_minutes ?? defaultDrawDurationMinutes(row.format),
@@ -1147,7 +1154,9 @@ export async function leagueRoutes(fastify: FastifyInstance) {
                     ? 0
                     : ((src as { is_play_in_based?: number }).is_play_in_based ?? 0),
                 is_junior_recreational: (src as { is_junior_recreational?: number }).is_junior_recreational ?? 0,
+                exempt_from_return_quota: (src as { exempt_from_return_quota?: number }).exempt_from_return_quota ?? 0,
                 public_notes: (src as { public_notes?: string | null }).public_notes ?? null,
+                additional_rules_url: src.additional_rules_url ?? null,
                 team_formation: (src as { team_formation?: 'coordinator' | 'skips_draft' }).team_formation ?? 'coordinator',
                 predecessor_league_id: src.id,
                 successor_league_id: null,
@@ -1369,6 +1378,7 @@ export async function leagueRoutes(fastify: FastifyInstance) {
             allowsWaitlist: { type: 'boolean' },
             isPlayInBased: { type: 'boolean' },
             isJuniorRecreational: { type: 'boolean' },
+            exemptFromReturnQuota: { type: 'boolean' },
             playInSpotCount: { type: 'number' },
             allowsSabbatical: { type: 'boolean' },
             allowsDropIns: { type: 'boolean' },
@@ -1376,6 +1386,7 @@ export async function leagueRoutes(fastify: FastifyInstance) {
             predecessorLeagueId: { type: ['number', 'null'] },
             successorLeagueId: { type: ['number', 'null'] },
             publicNotes: { type: ['string', 'null'] },
+            additionalRulesUrl: { type: ['string', 'null'], maxLength: 2048 },
             teamFormation: { type: 'string', enum: ['coordinator', 'skips_draft'] },
             drawDurationMinutes: { type: 'number' },
             icePrepMinutes: { type: 'array', items: { type: 'number' } },
@@ -1557,6 +1568,7 @@ export async function leagueRoutes(fastify: FastifyInstance) {
       waitlist_id: number | null;
       is_play_in_based: number;
       is_junior_recreational: number;
+      exempt_from_return_quota: number;
       play_in_spot_count: number;
       allows_sabbatical: number;
       allows_drop_ins: number;
@@ -1564,6 +1576,7 @@ export async function leagueRoutes(fastify: FastifyInstance) {
       predecessor_league_id: number | null;
       successor_league_id: number | null;
       public_notes: string | null;
+      additional_rules_url: string | null;
       team_formation: 'coordinator' | 'skips_draft';
       updated_at: SQL<unknown>;
     }> = {};
@@ -1633,6 +1646,9 @@ export async function leagueRoutes(fastify: FastifyInstance) {
     if (body.isJuniorRecreational !== undefined) {
       updateData.is_junior_recreational = body.isJuniorRecreational ? 1 : 0;
     }
+    if (body.exemptFromReturnQuota !== undefined) {
+      updateData.exempt_from_return_quota = body.exemptFromReturnQuota ? 1 : 0;
+    }
     if (body.playInSpotCount !== undefined) {
       updateData.play_in_spot_count = body.playInSpotCount;
     }
@@ -1657,6 +1673,15 @@ export async function leagueRoutes(fastify: FastifyInstance) {
     if (body.publicNotes !== undefined) {
       const trimmed = body.publicNotes?.trim() ?? '';
       updateData.public_notes = trimmed.length > 0 ? trimmed : null;
+    }
+    if (body.additionalRulesUrl !== undefined) {
+      const normalized = normalizeAdditionalRulesUrl(body.additionalRulesUrl);
+      if ('error' in normalized) {
+        return sendValidationError(reply, normalized.error, {
+          additionalRulesUrl: normalized.error,
+        });
+      }
+      updateData.additional_rules_url = normalized.url;
     }
     if (body.teamFormation !== undefined) {
       updateData.team_formation = body.teamFormation;

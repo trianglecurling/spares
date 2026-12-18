@@ -14,11 +14,13 @@ import {
   buildPublicLeagueTypeText,
   formatPublicDrawTime,
 } from '../utils/publicLeagueDisplay.js';
+import { storedAdditionalRulesUrl } from '../utils/additionalRulesUrl.js';
 
 export type PublicLeagueRow = {
   id: number;
   name: string;
   leagueTypeText: string;
+  additionalRulesUrl: string | null;
   capacityText: string;
   datesText: string;
   drawTimesText: string;
@@ -190,6 +192,7 @@ export async function getPublicLeaguesPage(sessionId?: number | null): Promise<P
       allows_drop_ins?: number;
       is_play_in_based?: number;
       public_notes?: string | null;
+      additional_rules_url?: string | null;
       team_formation?: 'coordinator' | 'skips_draft';
       requires_club_membership?: number;
     };
@@ -205,6 +208,7 @@ export async function getPublicLeaguesPage(sessionId?: number | null): Promise<P
     return {
       id: league.id,
       name: league.name,
+      additionalRulesUrl: storedAdditionalRulesUrl(row.additional_rules_url),
       leagueTypeText: buildPublicLeagueTypeText({
         format: league.format,
         leagueType: row.league_type ?? 'standard',

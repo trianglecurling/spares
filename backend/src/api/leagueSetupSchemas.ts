@@ -450,6 +450,8 @@ export const sabbaticalMemberSchema = {
   properties: {
     id: { type: 'number' },
     memberId: { type: 'number' },
+    partnerMemberId: { type: ['number', 'null'] },
+    partnerName: { type: ['string', 'null'] },
     name: { type: 'string' },
     email: { type: ['string', 'null'] },
     parentEmail: { type: ['string', 'null'] },
@@ -488,6 +490,7 @@ export const sabbaticalAddBodySchema = {
   additionalProperties: false,
   properties: {
     memberId: { type: 'number' },
+    partnerMemberId: { type: ['number', 'null'] },
     reason: { type: 'string', minLength: 1 },
   },
   required: ['memberId', 'reason'],
@@ -500,6 +503,7 @@ export const sabbaticalAddResponseSchema = {
     id: { type: 'number' },
     leagueId: { type: 'number' },
     memberId: { type: 'number' },
+    partnerMemberId: { type: ['number', 'null'] },
   },
   required: ['id', 'leagueId', 'memberId'],
 } as const;

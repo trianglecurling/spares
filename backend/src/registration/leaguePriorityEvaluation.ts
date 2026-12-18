@@ -20,6 +20,7 @@ import {
   priorityHasDeclaredRoster,
   priorityRosterAllReturning,
   priorityRosterIsComplete,
+  priorityRosterMeetsPlayInMinimum,
   resolveDesiredLeagueCount,
   guaranteeBudgetFor,
   immediateChargeEntries,
@@ -45,7 +46,14 @@ import {
 import { experienceAllowsBasicIcePrivileges } from './registrationAgeExperience.js';
 import { validateLeagueEligibility, validateRegistrationIsOpen, validateSpareOnlyEligibility } from './registrationEligibility.js';
 import { evaluateSabbaticalEligibility, findRelevantSabbatical } from './registrationReturningRights.js';
-import { isPriorityKeepOrLeaveLeague, validateContinuingSabbaticalDecisions } from './registrationSabbaticalContinuity.js';
+import {
+  findAlreadyRegisteredTeamSabbatical,
+  findContinuingDoublesSabbaticalForReturn,
+  isDoublesTeamSabbaticalLeague,
+  isPriorityKeepOrLeaveLeague,
+  listTeamSabbaticalsAlreadyRegistered,
+  validateContinuingSabbaticalDecisions,
+} from './registrationSabbaticalContinuity.js';
 import {
   getLeague,
   orderedPriorities,
@@ -78,30 +86,51 @@ export {
 /**
  * Whether the registrant holds a return right for this league, ignoring rank and
  * budget. For a standard league this is prior participation or a sabbatical
- * right; for a play-in league the declared team must also clear the TLINE bar.
+ * right. Play-in leagues are never guaranteed at registration time.
  */
 export function hasReturnRight(context: RegistrationContext, priority: LeaguePriorityInput): boolean {
   const league = getLeague(context, priority.leagueId);
   if (!league) return false;
+  if (league.isPlayInBased) return false;
   if (context.registrationState !== 'priority') return false;
   if (!context.registrant.isReturningMember) return false;
 
-  if (league.isPlayInBased) {
-    const entry = context.playInEntry?.[league.id];
-    if (!entry?.guaranteed) return false;
-    const expectedSize = expectedByotRosterSize(league);
-    if (expectedSize == null) return false;
-    return countPriorityRoster(priority, context.registrant.memberId).total === expectedSize;
-  }
-
   if (league.predecessorLeagueId == null) return false;
+  // When a doubles team is on sabbatical for this session (registered by either
+  // partner), registering a different doubles team does NOT carry a guaranteed
+  // return right.
+  if (isDoublesTeamSabbaticalLeague(league)) {
+    const hasCurrentSessionTeamSabbatical =
+      findAlreadyRegisteredTeamSabbatical(context, league) !== undefined ||
+      context.selections.some(
+        (selection) => selection.selectionType === 'sabbatical' && selection.leagueId === league.id,
+      );
+    if (hasCurrentSessionTeamSabbatical) return false;
+  }
   if (context.participatedLeagueIds.includes(league.predecessorLeagueId)) return true;
   return findRelevantSabbatical(context, league) !== undefined;
 }
 
-/** Count of sabbatical selections on the current registration (not a guarantee budget cost). */
+/**
+ * Count of sabbaticals for this session: sabbatical selections on the current
+ * registration plus doubles team sabbaticals already registered by a partner
+ * (counts toward the 2-sabbatical limit for both teammates).
+ */
 export function sabbaticalClaimCount(context: RegistrationContext): number {
-  return context.selections.filter((selection) => selection.selectionType === 'sabbatical').length;
+  const leagueIds = new Set<number>();
+  let untypedCount = 0;
+  for (const selection of context.selections) {
+    if (selection.selectionType !== 'sabbatical') continue;
+    if (selection.leagueId != null) {
+      leagueIds.add(selection.leagueId);
+    } else {
+      untypedCount += 1;
+    }
+  }
+  for (const teamSabbatical of listTeamSabbaticalsAlreadyRegistered(context)) {
+    leagueIds.add(teamSabbatical.leagueId);
+  }
+  return leagueIds.size + untypedCount;
 }
 
 export function resolvedDesiredLeagueCount(context: RegistrationContext): number {
@@ -123,6 +152,7 @@ export type LeaguePriorityEvaluation = {
   guaranteeBudget: number;
   entries: LeaguePriorityEntryEvaluation[];
   guaranteedCount: number;
+  quotaGuaranteedCount: number;
   confirmedLeagueFeeMinor: number;
   maximumLeagueFeeMinor: number;
 };
@@ -141,11 +171,15 @@ export function evaluateLeaguePriorities(context: RegistrationContext): LeaguePr
     if (hasReturnRight(context, priority) && context.registrant.memberId != null) {
       returnEligibleMemberIds.add(context.registrant.memberId);
     }
+    const onExistingPlayInTeam = league?.isPlayInBased === true && context.playInEntry?.[priority.leagueId]?.onExistingTeam === true;
     return {
       leagueId: priority.leagueId,
       priorityRank: priority.priorityRank,
       hasReturnRight: hasReturnRight(context, priority),
       rosterComplete: league ? priorityRosterIsComplete(league, labeledRoster, context.registrant.memberId) : false,
+      rosterMeetsPlayInMinimum: league
+        ? onExistingPlayInTeam || priorityRosterMeetsPlayInMinimum(league, labeledRoster, context.registrant.memberId)
+        : false,
       rosterAllReturning: league
         ? priorityRosterAllReturning(league, labeledRoster, returnEligibleMemberIds, context.registrant.memberId)
         : false,
@@ -154,8 +188,9 @@ export function evaluateLeaguePriorities(context: RegistrationContext): LeaguePr
       isPlayInBased: league?.isPlayInBased === true,
       hasVacancies: leagueHasVacancies(league),
       hasTemporaryFillVacancy: leagueHasTemporaryFillVacancy(league),
-      playInGuaranteed: league?.isPlayInBased === true && context.playInEntry?.[priority.leagueId]?.guaranteed === true,
+      playInGuaranteed: false,
       isInstructional: league?.format === 'instructional',
+      exemptFromReturnQuota: league?.exemptFromReturnQuota === true,
     };
   });
 
@@ -297,16 +332,13 @@ function validateRoster(
             : `${league.name} needs at least ${minSize} players on the team to enter.`,
         ),
       );
-      return;
-    }
-    if (counts.total > expectedSize) {
+    } else if (counts.total > expectedSize) {
       blockingErrors.push(
         blockingError(
           'byot_play_in_requires_full_roster',
           `${league.name} allows at most ${expectedSize} players.`,
         ),
       );
-      return;
     }
     if (entry) {
       const committed = new Set(entry.committedOtherMemberIds);
@@ -399,13 +431,81 @@ function validatePriority(
 
   blockingErrors.push(...validateLeagueEligibility(context, league).blockingErrors);
 
-  if (context.selections.some((selection) => selection.selectionType === 'sabbatical' && selection.leagueId === league.id)) {
+  const hasOwnSabbaticalSelection = context.selections.some(
+    (selection) => selection.selectionType === 'sabbatical' && selection.leagueId === league.id,
+  );
+  const alreadyRegisteredTeamSabbatical = findAlreadyRegisteredTeamSabbatical(context, league);
+
+  if (hasOwnSabbaticalSelection && !isDoublesTeamSabbaticalLeague(league)) {
     blockingErrors.push(
       blockingError(
         'sabbatical_league_on_priority_list',
         'A league you are taking sabbatical from cannot also be on your priority list.',
       ),
     );
+  } else if (
+    isDoublesTeamSabbaticalLeague(league) &&
+    (hasOwnSabbaticalSelection || alreadyRegisteredTeamSabbatical !== undefined)
+  ) {
+    const registrantId = context.registrant.memberId ?? null;
+    const sabbaticalRecord = alreadyRegisteredTeamSabbatical ?? findRelevantSabbatical(context, league);
+    const partnerFromSabbatical =
+      sabbaticalRecord != null
+        ? registrantId != null && sabbaticalRecord.memberId === registrantId
+          ? sabbaticalRecord.partnerMemberId ?? null
+          : sabbaticalRecord.memberId ?? sabbaticalRecord.partnerMemberId ?? null
+        : null;
+    const priorPartner = context.priorDoublesPartnerByLeagueId?.[league.id];
+    const sabbaticalPartnerId = partnerFromSabbatical ?? priorPartner?.memberId ?? null;
+    const sabbaticalPartnerName = sabbaticalRecord?.partnerName ?? priorPartner?.name ?? 'your sabbatical partner';
+
+    if (sabbaticalPartnerId != null) {
+      const labeledRoster = overlayExistingByotTeamRoster(
+        priority,
+        memberIdsFromExistingByotTeam(context.byotEntry?.[league.id]),
+        registrantId,
+      );
+      const listedPartnerIds = new Set(
+        (labeledRoster.teamRosterPlacements ?? []).map((placement) => placement.memberId),
+      );
+      if (listedPartnerIds.has(sabbaticalPartnerId)) {
+        blockingErrors.push(
+          blockingError(
+            'sabbatical_league_on_priority_list',
+            alreadyRegisteredTeamSabbatical
+              ? `Your doubles team with ${sabbaticalPartnerName} already has a sabbatical registered for ${league.name}. Choose a different partner to register a new team.`
+              : `Your doubles team with ${sabbaticalPartnerName} is on sabbatical for ${league.name}. Choose a different partner to register a new team, or remove the sabbatical to return together.`,
+          ),
+        );
+      }
+    }
+  } else if (isDoublesTeamSabbaticalLeague(league)) {
+    const continuingReturn = findContinuingDoublesSabbaticalForReturn(context, league);
+    if (continuingReturn) {
+      const registrantId = context.registrant.memberId ?? null;
+      const labeledRoster = overlayExistingByotTeamRoster(
+        priority,
+        memberIdsFromExistingByotTeam(context.byotEntry?.[league.id]),
+        registrantId,
+      );
+      const otherMemberIds = (labeledRoster.teamRosterPlacements ?? [])
+        .map((placement) => placement.memberId)
+        .filter((memberId) => registrantId == null || memberId !== registrantId);
+      const pending = pendingRosterNames(labeledRoster.byotTeammateText);
+      const matchesSabbaticalRoster =
+        pending.length === 0 &&
+        otherMemberIds.length === 1 &&
+        otherMemberIds[0] === continuingReturn.partnerMemberId;
+      if (!matchesSabbaticalRoster) {
+        const partnerLabel = continuingReturn.partnerName ?? 'your sabbatical partner';
+        blockingErrors.push(
+          blockingError(
+            'byot_requires_full_roster',
+            `Returning from your doubles sabbatical for ${league.name} requires the same team roster (with ${partnerLabel}). To register with a different partner, extend or drop the sabbatical first.`,
+          ),
+        );
+      }
+    }
   }
 
   validateRoster(context, league, priority, blockingErrors);
@@ -449,6 +549,19 @@ function validateSelection(
   }
 
   if (selection.selectionType === 'sabbatical') {
+    const alreadyRegistered = findAlreadyRegisteredTeamSabbatical(context, league);
+    if (alreadyRegistered) {
+      const registeredBy = alreadyRegistered.registeredByName ?? alreadyRegistered.partnerName;
+      blockingErrors.push(
+        blockingError(
+          'team_sabbatical_already_registered',
+          registeredBy
+            ? `${registeredBy} has already registered your doubles team sabbatical for ${league.name}. You do not need to register or pay for it again.`
+            : `Your doubles team sabbatical for ${league.name} has already been registered for this session.`,
+        ),
+      );
+      return;
+    }
     const eligibility = evaluateSabbaticalEligibility(context, league, {
       isTemporarySabbaticalFill: selection.isTemporarySabbaticalFill,
     });
@@ -481,7 +594,11 @@ function validatePriorLeagueDecisions(context: RegistrationContext, blockingErro
 
   const returnableLeagueIds = new Set(
     Object.values(context.leagues)
-      .filter((league) => isPriorityKeepOrLeaveLeague(league, context.participatedLeagueIds))
+      .filter(
+        (league) =>
+          isPriorityKeepOrLeaveLeague(league, context.participatedLeagueIds) &&
+          findAlreadyRegisteredTeamSabbatical(context, league) === undefined,
+      )
       .map((league) => league.predecessorLeagueId as number),
   );
 
@@ -498,6 +615,39 @@ function validatePriorLeagueDecisions(context: RegistrationContext, blockingErro
   }
 }
 
+function validateExistingPlayInTeams(context: RegistrationContext, blockingErrors: DecisionMessage[]): void {
+  if (context.membershipOption === 'junior_recreational') return;
+  for (const league of Object.values(context.leagues)) {
+    if (!league.isPlayInBased) continue;
+    const entry = context.playInEntry?.[league.id];
+    if (!entry?.onExistingTeam) continue;
+    const priority = context.priorities.find((item) => item.leagueId === league.id);
+    if (!priority) {
+      blockingErrors.push(
+        blockingError(
+          'play_in_existing_team_required',
+          `You have already been added to a ${league.name} team, so you must register for ${league.name} with that team. If this is a mistake, contact membership@trianglecurling.com ASAP.`,
+        ),
+      );
+      continue;
+    }
+    const requiredMembers = (entry.existingTeamMemberIds ?? []).filter(
+      (memberId) => context.registrant.memberId == null || memberId !== context.registrant.memberId,
+    );
+    if (requiredMembers.length > 0 && priorityHasDeclaredRoster(priority)) {
+      const listed = new Set((priority.teamRosterPlacements ?? []).map((placement) => placement.memberId));
+      if (requiredMembers.some((memberId) => !listed.has(memberId))) {
+        blockingErrors.push(
+          blockingError(
+            'play_in_existing_team_required',
+            `You have already been added to a ${league.name} team, so you must register for ${league.name} with that team. If this is a mistake, contact membership@trianglecurling.com ASAP.`,
+          ),
+        );
+      }
+    }
+  }
+}
+
 export function validateLeaguePriorities(context: RegistrationContext): PriorityValidationResult {
   const blockingErrors: DecisionMessage[] = [];
   const warnings: DecisionMessage[] = [];
@@ -507,6 +657,7 @@ export function validateLeaguePriorities(context: RegistrationContext): Priority
 
   validateDesiredCount(context, blockingErrors);
   validateRanks(context, blockingErrors);
+  validateExistingPlayInTeams(context, blockingErrors);
 
   for (const priority of context.priorities) {
     validatePriority(context, priority, blockingErrors);
@@ -538,7 +689,7 @@ export function validateLeaguePriorities(context: RegistrationContext): Priority
 
   const evaluation = evaluateLeaguePriorities(context);
 
-  if (evaluation.guaranteedCount > MAX_PROTECTED_CLAIMS) {
+  if (evaluation.quotaGuaranteedCount > MAX_PROTECTED_CLAIMS) {
     blockingErrors.push(
       blockingError(
         'protected_claim_limit_exceeded',
@@ -580,16 +731,23 @@ export function validateLeaguePriorities(context: RegistrationContext): Priority
 }
 
 /**
- * Waitlists, incomplete rosters, play-in misses, and subject-to-availability
- * leftovers that still sit inside the desired count. The payment decision
- * ignores these when they cannot change the quoted total (floor equals ceiling).
+ * Waitlists, incomplete rosters, play-in entries, and subject-to-availability
+ * leftovers. Any registration that includes a play-in league always defers
+ * payment until placement settles.
  */
 export function leaguePlacementDeferralReasons(evaluation: LeaguePriorityEvaluation): RegistrationReasonCode[] {
+  const reasons: RegistrationReasonCode[] = [];
+  const hasPlayInEntry = evaluation.entries.some(
+    (entry) => entry.isPlayInBased && entry.label !== 'superfluous',
+  );
+  if (hasPlayInEntry) {
+    reasons.push('play_in_placement_pending');
+  }
+
   const billed = immediateChargeEntries(evaluation);
-  if (billed.length >= evaluation.desiredLeagueCount) return [];
+  if (billed.length >= evaluation.desiredLeagueCount) return reasons;
 
   const billedLeagueIds = new Set(billed.map((entry) => entry.leagueId));
-  const reasons: RegistrationReasonCode[] = [];
   for (const entry of evaluation.entries) {
     if (entry.priorityRank > evaluation.desiredLeagueCount) continue;
     if (billedLeagueIds.has(entry.leagueId)) continue;

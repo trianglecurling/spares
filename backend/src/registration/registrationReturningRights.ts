@@ -86,8 +86,8 @@ export function evaluateSabbaticalEligibility(
   if (!league.allowsSabbatical) {
     blockingErrors.push(blockingError('byot_no_sabbatical', 'This league does not allow sabbaticals.'));
   }
-  if (league.leagueType === 'bring_your_own_team') {
-    blockingErrors.push(blockingError('byot_no_sabbatical', 'Bring-your-own-team leagues do not use sabbaticals.'));
+  if (league.leagueType === 'bring_your_own_team' && league.format !== 'doubles') {
+    blockingErrors.push(blockingError('byot_no_sabbatical', 'Only standard and doubles leagues use sabbaticals.'));
   }
   if (options.isTemporarySabbaticalFill) {
     blockingErrors.push(

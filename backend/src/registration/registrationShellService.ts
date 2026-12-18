@@ -57,6 +57,7 @@ export type RegistrationShellRow = {
   ice_privileges_choice: CurlingIcePrivilegesChoiceSqlite;
   membership_option: CurlingMembershipOptionSqlite;
   basic_ice_fallback_interest: number | null;
+  tuesday_backup_waitlist_id: number | null;
   name_tag_replacement_quantity: number | null;
   special_link_id: number | null;
   status: RegistrationShellStatus;
@@ -98,6 +99,10 @@ type MemberSummary = {
   usaCurlingCompetitionGender: string | null;
   nameTagName: string | null;
   nameTagIncludePronouns: boolean | null;
+  guardianFirstName: string | null;
+  guardianLastName: string | null;
+  guardianEmail: string | null;
+  guardianPhone: string | null;
 };
 
 function normalizeDate(value: unknown): string | null {
@@ -242,6 +247,7 @@ export function mapRegistration(row: any): RegistrationShellRow {
     ice_privileges_choice: (row.ice_privileges_choice ?? 'none') as CurlingIcePrivilegesChoiceSqlite,
     membership_option: (row.membership_option ?? 'none') as CurlingMembershipOptionSqlite,
     basic_ice_fallback_interest: row.basic_ice_fallback_interest ?? null,
+    tuesday_backup_waitlist_id: row.tuesday_backup_waitlist_id ?? null,
     name_tag_replacement_quantity: parseNameTagReplacementQuantity(row.name_tag_replacement_quantity),
     special_link_id: row.special_link_id ?? null,
     status: row.status,
@@ -268,6 +274,10 @@ export function mapMemberSummary(row: any): MemberSummary {
     usaCurlingCompetitionGender: row.usa_curling_competition_gender ?? null,
     nameTagName: row.name_tag_name ?? null,
     nameTagIncludePronouns: nameTagIncludePronounsFromStored(row.name_tag_include_pronouns),
+    guardianFirstName: row.guardian_first_name ?? null,
+    guardianLastName: row.guardian_last_name ?? null,
+    guardianEmail: row.guardian_email ?? null,
+    guardianPhone: row.guardian_phone ?? null,
   };
 }
 
@@ -640,10 +650,88 @@ export async function getRegistrationShellPayload(id: number) {
     .from(schema.registrationPolicyAcceptances)
     .where(eq(schema.registrationPolicyAcceptances.registration_id, id));
 
-  const curlerSummary = curler ? mapMemberSummary(curler) : null;
+  let curlerSummary = curler ? mapMemberSummary(curler) : null;
   const policyTypes = new Set(policies.map((p) => p.policy_type));
   const policiesComplete = REQUIRED_REGISTRATION_POLICIES.every((policy) => policyTypes.has(policy.type));
   const isMinor = isMinorOnRegistrationDate(curlerSummary?.dateOfBirth ?? null);
+
+  if (curlerSummary && isMinor) {
+    let guardianFirstName = curlerSummary.guardianFirstName?.trim() || null;
+    let guardianLastName = curlerSummary.guardianLastName?.trim() || null;
+    let guardianEmail = curlerSummary.guardianEmail?.trim() || null;
+    let guardianPhone = curlerSummary.guardianPhone?.trim() || null;
+
+    if (!guardianFirstName || !guardianLastName || !guardianEmail || !guardianPhone) {
+      const priorRows = await db
+        .select({
+          guardian_first_name: schema.curlingRegistrations.guardian_first_name,
+          guardian_last_name: schema.curlingRegistrations.guardian_last_name,
+          guardian_email: schema.curlingRegistrations.guardian_email,
+          guardian_phone: schema.curlingRegistrations.guardian_phone,
+        })
+        .from(schema.curlingRegistrations)
+        .where(
+          and(
+            eq(schema.curlingRegistrations.curler_member_id, curlerSummary.id),
+            sql`${schema.curlingRegistrations.id} != ${id}`,
+            or(
+              sql`${schema.curlingRegistrations.guardian_first_name} IS NOT NULL`,
+              sql`${schema.curlingRegistrations.guardian_last_name} IS NOT NULL`,
+              sql`${schema.curlingRegistrations.guardian_email} IS NOT NULL`,
+              sql`${schema.curlingRegistrations.guardian_phone} IS NOT NULL`,
+            ),
+          ),
+        )
+        .orderBy(desc(schema.curlingRegistrations.updated_at), desc(schema.curlingRegistrations.id))
+        .limit(1);
+      const prior = priorRows[0];
+      if (prior) {
+        const priorEmail = prior.guardian_email?.trim() || null;
+        const emailCompatible =
+          !guardianEmail || !priorEmail || guardianEmail.toLowerCase() === priorEmail.toLowerCase();
+        if (emailCompatible) {
+          guardianFirstName = guardianFirstName || prior.guardian_first_name?.trim() || null;
+          guardianLastName = guardianLastName || prior.guardian_last_name?.trim() || null;
+          guardianEmail = guardianEmail || priorEmail;
+          guardianPhone = guardianPhone || prior.guardian_phone?.trim() || null;
+        }
+      }
+    }
+
+    if (guardianEmail && (!guardianFirstName || !guardianLastName || !guardianPhone)) {
+      const matchingMembers = await db
+        .select({
+          id: schema.members.id,
+          first_name: schema.members.first_name,
+          last_name: schema.members.last_name,
+          phone: schema.members.phone,
+          date_of_birth: schema.members.date_of_birth,
+        })
+        .from(schema.members)
+        .where(
+          and(
+            sql`lower(trim(${schema.members.email})) = ${normalizeEmail(guardianEmail)}`,
+            sql`${schema.members.id} != ${curlerSummary.id}`,
+          ),
+        );
+      const adultMatch = matchingMembers.find(
+        (candidate) => !isMinorOnRegistrationDate(normalizeDate(candidate.date_of_birth)),
+      );
+      if (adultMatch) {
+        guardianFirstName = guardianFirstName || adultMatch.first_name?.trim() || null;
+        guardianLastName = guardianLastName || adultMatch.last_name?.trim() || null;
+        guardianPhone = guardianPhone || adultMatch.phone?.trim() || null;
+      }
+    }
+
+    curlerSummary = {
+      ...curlerSummary,
+      guardianFirstName,
+      guardianLastName,
+      guardianEmail,
+      guardianPhone,
+    };
+  }
 
   return {
     registration,
@@ -1136,6 +1224,7 @@ export type GuestRegistrationSubmitInput = {
     teamRosterPlacements?: Array<{ memberId: number }> | null;
   }>;
   basicIceFallbackInterest?: boolean | null;
+  tuesdayBackupWaitlistId?: number | null;
 };
 
 export async function submitGuestRegistration(
@@ -1260,6 +1349,7 @@ export async function submitGuestRegistration(
       priorities: input.priorities ?? [],
       priorLeagueDecisions: [],
       basicIceFallbackInterest: input.basicIceFallbackInterest,
+      tuesdayBackupWaitlistId: input.tuesdayBackupWaitlistId,
     });
   }
 

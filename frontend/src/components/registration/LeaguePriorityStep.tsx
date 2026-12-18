@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { HiChevronDown, HiChevronUp } from 'react-icons/hi2';
 import Button from '../Button';
 import ChoiceInput from '../ChoiceInput';
@@ -9,16 +9,15 @@ import FormFieldMessage from '../FormFieldMessage';
 import InlineStateMessage from '../InlineStateMessage';
 import PublicStateCard from '../PublicStateCard';
 import SortableList from '../dragDrop/SortableList';
+import { GuaranteeChip } from './GuaranteeChip';
 import PriorityRosterField from './PriorityRosterField';
 import {
   playInEntryTeamIsJoinable,
   RegistrationPlayInExistingTeamNotice,
-  RegistrationPlayInGuaranteeResult,
 } from './RegistrationPlayInEntryPanel';
 import { useAlert } from '../../contexts/AlertContext';
 import { useConfirm } from '../../contexts/ConfirmContext';
 import { useMemberOptions } from '../../contexts/MemberOptionsContext';
-import api from '../../utils/api';
 import {
   addPriority,
   availableLeaguesToAdd,
@@ -28,12 +27,8 @@ import {
   defaultDesiredLeagueCount,
   expectedByotRosterSize,
   filterPrioritiesToAllowedLeagues,
-  guaranteeChipClassName,
-  guaranteeChipLabel,
   leagueCatalogAvailabilityLabel,
-  shouldShowGuaranteeChip,
   hydratePriorityList,
-  incompletePlayInLeagueNames,
   seedableWaitlistLeagueIds,
   seedableExistingPlayInTeamLeagueIds,
   addedExistingPlayInTeamCount,
@@ -57,13 +52,17 @@ import {
   reorderPriorities,
   sabbaticalEligiblePriorLeagues,
   defaultSabbaticalOnlyDecisions,
+  isDoublesTeamSabbaticalLeague,
   isSabbaticalEligibleLeague,
+  leagueById as indexLeaguesById,
   sabbaticalListEntries,
   undecidedContinuingSabbaticalIds,
   undecidedPriorLeagueIds,
   updatePriorityRoster,
   priorityMoveButtonTitle,
   addPriorityAtTop,
+  tuesdayBackupWaitlistOptions,
+  initialTuesdayBackupWaitlistId,
   MAX_SIMULTANEOUS_SABBATICALS,
   type LeaguePriorityInput,
   type LeaguePrioritySavePayload,
@@ -169,6 +168,7 @@ export default function LeaguePriorityStep({
   const memberOptions = useMemberOptions({ autoLoad: Boolean(registeringCurler.id) });
   const countInputId = useId();
   const addLeagueInputId = useId();
+  const backupWaitlistInputId = useId();
   const listLabelId = useId();
   const sabbaticalsLabelId = useId();
   const paidReturnLabelId = useId();
@@ -180,6 +180,8 @@ export default function LeaguePriorityStep({
   const [desiredLeagueCount, setDesiredLeagueCount] = useState<number | null>(null);
   const [priorLeagueDecisions, setPriorLeagueDecisions] = useState<PriorLeagueDecision[]>([]);
   const [basicIceFallbackInterest, setBasicIceFallbackInterest] = useState<boolean>(false);
+  const [tuesdayBackupWaitlistId, setTuesdayBackupWaitlistId] = useState<number | null>(null);
+  const [backupWaitlistTouched, setBackupWaitlistTouched] = useState<boolean>(false);
   const [removalPrompt, setRemovalPrompt] = useState<RemovalPrompt | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
   const [playInEntry, setPlayInEntry] = useState<Record<number, RegistrantPlayInEntrySummaryLike>>({});
@@ -218,19 +220,49 @@ export default function LeaguePriorityStep({
           }),
         );
       } else {
-        const nextPriorities = hydratePriorityList(payload, { freeLeaguesOnly: restrictToFreeLeagues });
-        setPriorities(nextPriorities);
+        const nextPriorities = hydratePriorityList(payload, {
+          freeLeaguesOnly: restrictToFreeLeagues,
+          registrantMemberId: registeringCurler.id,
+        });
+        const hydratedDecisions = omitLeaveBehindDecisionsForListedLeagues(
+          payload.priorLeagueDecisions ?? [],
+          nextPriorities,
+          indexLeaguesById(payload.leagues),
+        );
+        const continuingDoublesPartnerByLeagueId = new Map(
+          (payload.continuingSabbaticals ?? [])
+            .filter((entry) => entry.partnerMemberId != null)
+            .map((entry) => [entry.leagueId, entry.partnerMemberId as number]),
+        );
+        const syncedPriorities = nextPriorities.map((priority) => {
+          const partnerId = continuingDoublesPartnerByLeagueId.get(priority.leagueId);
+          if (partnerId == null) return priority;
+          const leagueItem = payload.leagues.find((item) => item.id === priority.leagueId);
+          if (!isDoublesTeamSabbaticalLeague(leagueItem)) return priority;
+          const hasLeaveDecision = hydratedDecisions.some(
+            (decision) =>
+              decision.leagueId === priority.leagueId &&
+              (decision.decision === 'sabbatical' || decision.decision === 'drop'),
+          );
+          if (hasLeaveDecision) return priority;
+          return {
+            ...priority,
+            teamRosterPlacements: [{ memberId: partnerId }],
+            byotTeammateText: null,
+          };
+        });
+        setPriorities(syncedPriorities);
         setDesiredLeagueCount(
           bumpDesiredLeagueCount(
             defaultDesiredLeagueCount(payload, { freeLeaguesOnly: restrictToFreeLeagues }),
-            addedExistingPlayInTeamCount(payload, nextPriorities),
+            addedExistingPlayInTeamCount(payload, syncedPriorities),
           ),
         );
-        setPriorLeagueDecisions(
-          omitLeaveBehindDecisionsForListedLeagues(payload.priorLeagueDecisions ?? [], nextPriorities),
-        );
+        setPriorLeagueDecisions(hydratedDecisions);
       }
       setBasicIceFallbackInterest(payload.basicIceFallbackInterest === true);
+      setTuesdayBackupWaitlistId(payload.tuesdayBackupWaitlistId ?? payload.currentTopWaitlistId ?? null);
+      setBackupWaitlistTouched(payload.tuesdayBackupWaitlistId != null);
       setPlayInEntry(payload.playInEntry ?? {});
       setByotEntry(payload.byotEntry ?? {});
       knownWaitlistLeagueIdsRef.current = currentWaitlistIds;
@@ -265,7 +297,7 @@ export default function LeaguePriorityStep({
     );
     setPlayInEntry(payload.playInEntry ?? {});
     setByotEntry(payload.byotEntry ?? {});
-  }, [payload, restrictToFreeLeagues, sabbaticalOnly]);
+  }, [payload, registeringCurler.id, restrictToFreeLeagues, sabbaticalOnly]);
 
   const memberNameById = useMemo(
     () => new Map(memberOptions.options.map((option) => [option.id, option.name])),
@@ -283,6 +315,7 @@ export default function LeaguePriorityStep({
         playInEntry: playInEntry as Record<number, RegistrationPlayInEntrySummary>,
         byotEntry,
         priorLeagueDecisions,
+        teamSabbaticalsAlreadyRegistered: payload?.teamSabbaticalsAlreadyRegistered ?? [],
         registrantMemberId: registeringCurler.id,
         registrationState: registrationState ?? payload?.registrationState,
       }),
@@ -293,6 +326,7 @@ export default function LeaguePriorityStep({
       payload?.registrationState,
       payload?.returnEligibleMemberIdsByLeagueId,
       payload?.returnRightLeagueIds,
+      payload?.teamSabbaticalsAlreadyRegistered,
       playInEntry,
       priorLeagueDecisions,
       priorities,
@@ -345,6 +379,10 @@ export default function LeaguePriorityStep({
     [eligibleLeagues, priorities],
   );
 
+  const teamSabbaticalsAlreadyRegistered = useMemo(
+    () => payload?.teamSabbaticalsAlreadyRegistered ?? [],
+    [payload?.teamSabbaticalsAlreadyRegistered],
+  );
   const sabbaticals = useMemo(
     () =>
       sabbaticalListEntries({
@@ -353,10 +391,12 @@ export default function LeaguePriorityStep({
         priorities,
         leagues,
         defaultSabbaticalFeeMinor: payload?.sabbaticalFeeMinor ?? 0,
+        priorDoublesPartnerByLeagueId: payload?.priorDoublesPartnerByLeagueId,
       }),
     [
       leagues,
       payload?.continuingSabbaticals,
+      payload?.priorDoublesPartnerByLeagueId,
       payload?.sabbaticalFeeMinor,
       priorLeagueDecisions,
       priorities,
@@ -396,7 +436,16 @@ export default function LeaguePriorityStep({
     () => new Set(lastSessionLeaguesForDecisions.map((league) => league.id)),
     [lastSessionLeaguesForDecisions],
   );
-  const sabbaticalCount = priorLeagueDecisions.filter((entry) => entry.decision === 'sabbatical').length;
+  const sabbaticalCount = useMemo(() => {
+    const ids = new Set<number>();
+    for (const entry of priorLeagueDecisions) {
+      if (entry.decision === 'sabbatical') ids.add(entry.leagueId);
+    }
+    for (const entry of teamSabbaticalsAlreadyRegistered) {
+      ids.add(entry.leagueId);
+    }
+    return ids.size;
+  }, [priorLeagueDecisions, teamSabbaticalsAlreadyRegistered]);
   const canTakeAnotherSabbatical = (leagueId: number) => {
     const current = priorLeagueDecisions.find((entry) => entry.leagueId === leagueId)?.decision;
     if (current === 'sabbatical') return true;
@@ -417,38 +466,8 @@ export default function LeaguePriorityStep({
     Math.max(eligibleLeagues.length, 1),
   );
 
-  // Re-evaluates a play-in league's TLINE guarantee against the roster as typed.
-  const refreshPlayInPreview = useCallback(
-    async (leagueId: number, priority: LeaguePriorityInput) => {
-      if (registeringCurler.id == null) return;
-      const memberIds = (priority.teamRosterPlacements ?? []).map((placement) => placement.memberId);
-      try {
-        const { data } = await api.get<RegistrantPlayInEntrySummaryLike>(
-          `/registration/leagues/${leagueId}/play-in-entry-preview`,
-          {
-            params: {
-              memberId: registeringCurler.id,
-              memberIds: memberIds.join(','),
-              pendingNames: priority.byotTeammateText ?? '',
-            },
-          },
-        );
-        setPlayInEntry((current) => ({ ...current, [leagueId]: data }));
-      } catch {
-        // Leave the previous evaluation in place; the server re-checks on save.
-      }
-    },
-    [registeringCurler.id],
-  );
-
   const updateRoster = (leagueId: number, update: Partial<LeaguePriorityInput>) => {
-    setPriorities((current) => {
-      const next = updatePriorityRoster(current, leagueId, update);
-      const league = leagueById.get(leagueId);
-      const updated = next.find((priority) => priority.leagueId === leagueId);
-      if (league?.isPlayInBased && updated) void refreshPlayInPreview(leagueId, updated);
-      return next;
-    });
+    setPriorities((current) => updatePriorityRoster(current, leagueId, update));
   };
 
   const moveLeague = (leagueId: number, direction: 'up' | 'down') => {
@@ -474,6 +493,24 @@ export default function LeaguePriorityStep({
   };
 
   const requestRemoval = async (league: LeagueCatalogItem) => {
+    if (league.isPlayInBased && playInEntry[league.id]?.onExistingTeam) {
+      return;
+    }
+    const keepingDoublesSabbatical =
+      isDoublesTeamSabbaticalLeague(league) &&
+      priorLeagueDecisions.some((entry) => entry.leagueId === league.id && entry.decision === 'sabbatical');
+    if (keepingDoublesSabbatical) {
+      const confirmed = await confirm({
+        title: 'Remove league',
+        message: `Remove ${league.name} from your priority list? Your doubles team sabbatical will remain active.`,
+        confirmText: 'Remove',
+      });
+      if (confirmed) {
+        setPriorities((current) => removePriority(current, league.id, leagues));
+        setValidationMessage(null);
+      }
+      return;
+    }
     if (isPriorSeasonLeague(league.id) && league.allowsSabbatical) {
       setRemovalPrompt({ league, decision: null });
       return;
@@ -499,13 +536,61 @@ export default function LeaguePriorityStep({
     if (sabbaticalOnly) return;
     const league = leagueById.get(leagueId);
     if (restrictToFreeLeagues && !isFreeLeague(league)) return;
+    const keepingDoublesSabbatical =
+      isDoublesTeamSabbaticalLeague(league) &&
+      (priorLeagueDecisions.some((entry) => entry.leagueId === leagueId && entry.decision === 'sabbatical') ||
+        teamSabbaticalsAlreadyRegistered.some((entry) => entry.leagueId === leagueId));
+    const continuingEntry = isDoublesTeamSabbaticalLeague(league)
+      ? (payload?.continuingSabbaticals ?? []).find((entry) => entry.leagueId === leagueId)
+      : undefined;
+    const lockedDoublesPartnerId =
+      !keepingDoublesSabbatical && continuingEntry?.partnerMemberId != null
+        ? continuingEntry.partnerMemberId
+        : null;
     setPriorities((current) => {
       const next = addPriority(current, leagueId, leagues);
+      if (lockedDoublesPartnerId != null) {
+        return updatePriorityRoster(next, leagueId, {
+          teamRosterPlacements: [{ memberId: lockedDoublesPartnerId }],
+          byotTeammateText: null,
+        });
+      }
       const summary = playInEntry[leagueId] ?? byotEntry[leagueId];
-      if (!summary?.onExistingTeam || !summary.existingTeam) return next;
-      return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, summary.existingTeam, registeringCurler.id);
+      if (summary?.onExistingTeam && summary.existingTeam) {
+        return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, summary.existingTeam, registeringCurler.id);
+      }
+      if (!keepingDoublesSabbatical) {
+        const priorTeam = summary?.priorSessionTeam;
+        if (priorTeam && priorTeam.members.length > 0) {
+          return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, priorTeam, registeringCurler.id);
+        }
+      }
+      return next;
     });
+    if (!keepingDoublesSabbatical) {
+      setPriorLeagueDecisions((current) => current.filter((entry) => entry.leagueId !== leagueId));
+    }
+    setValidationMessage(null);
+  };
+
+  const returnFromSabbatical = (leagueId: number) => {
+    if (sabbaticalOnly) return;
+    const league = leagueById.get(leagueId);
+    if (restrictToFreeLeagues && !isFreeLeague(league)) return;
     setPriorLeagueDecisions((current) => current.filter((entry) => entry.leagueId !== leagueId));
+    setPriorities((current) => {
+      if (current.some((priority) => priority.leagueId === leagueId)) return current;
+      const next = addPriority(current, leagueId, leagues);
+      const summary = playInEntry[leagueId] ?? byotEntry[leagueId];
+      if (summary?.onExistingTeam && summary.existingTeam) {
+        return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, summary.existingTeam, registeringCurler.id);
+      }
+      const priorTeam = summary?.priorSessionTeam;
+      if (priorTeam && priorTeam.members.length > 0) {
+        return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, priorTeam, registeringCurler.id);
+      }
+      return next;
+    });
     setValidationMessage(null);
   };
 
@@ -517,7 +602,31 @@ export default function LeaguePriorityStep({
       if (sabbaticalOnly) return;
       const league = leagueById.get(leagueId);
       if (restrictToFreeLeagues && !isFreeLeague(league)) return;
-      setPriorities((current) => addPriorityAtTop(current, leagueId, leagues));
+      const continuingEntry = (payload?.continuingSabbaticals ?? []).find(
+        (entry) => entry.leagueId === leagueId,
+      );
+      const lockedDoublesPartnerId =
+        isDoublesTeamSabbaticalLeague(league) && continuingEntry?.partnerMemberId != null
+          ? continuingEntry.partnerMemberId
+          : null;
+      setPriorities((current) => {
+        const next = addPriorityAtTop(current, leagueId, leagues);
+        if (lockedDoublesPartnerId != null) {
+          return updatePriorityRoster(next, leagueId, {
+            teamRosterPlacements: [{ memberId: lockedDoublesPartnerId }],
+            byotTeammateText: null,
+          });
+        }
+        const summary = playInEntry[leagueId] ?? byotEntry[leagueId];
+        if (summary?.onExistingTeam && summary.existingTeam) {
+          return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, summary.existingTeam, registeringCurler.id);
+        }
+        const priorTeam = summary?.priorSessionTeam;
+        if (priorTeam && priorTeam.members.length > 0) {
+          return applyExistingPlayInTeamRosterIfEmpty(next, leagueId, priorTeam, registeringCurler.id);
+        }
+        return next;
+      });
       setPriorLeagueDecisions((current) => current.filter((entry) => entry.leagueId !== leagueId));
     } else {
       if (choice === 'sabbatical' && !canTakeAnotherSabbatical(leagueId)) {
@@ -568,6 +677,12 @@ export default function LeaguePriorityStep({
   }, [leagueById, paidReturnLeagues, payload?.priorSeasonLeagueIds, sabbaticalOnly]);
 
   const firstValidationMessage = (): string | null => {
+    for (const league of leagues) {
+      if (!league.isPlayInBased || !playInEntry[league.id]?.onExistingTeam) continue;
+      if (sabbaticalOnly || !priorities.some((priority) => priority.leagueId === league.id)) {
+        return `You have already been added to a ${league.name} team, so you must register for ${league.name} with that team. If this is a mistake, contact membership@trianglecurling.com ASAP.`;
+      }
+    }
     if (sabbaticalOnly) {
       if (sabbaticalCount > MAX_SIMULTANEOUS_SABBATICALS) {
         return sabbaticalLimitDescription;
@@ -614,11 +729,13 @@ export default function LeaguePriorityStep({
       const onExistingDeclaredTeam =
         (league.isPlayInBased && playInEntry[league.id]?.onExistingTeam === true) ||
         (!league.isPlayInBased && byotEntry[league.id]?.onExistingTeam === true);
+      const minPlayInSize =
+        expectedSize != null ? Math.min(MIN_PLAY_IN_ROSTER_SIZE, expectedSize) : MIN_PLAY_IN_ROSTER_SIZE;
       if (league.isPlayInBased && !onExistingDeclaredTeam && roster.total === 0) {
         return `Include at least one person on your ${league.name} roster.`;
       }
-      if (league.isPlayInBased && !onExistingDeclaredTeam && roster.total < MIN_PLAY_IN_ROSTER_SIZE) {
-        return `${league.name} needs at least ${MIN_PLAY_IN_ROSTER_SIZE} players on the team to enter.`;
+      if (league.isPlayInBased && !onExistingDeclaredTeam && roster.total < minPlayInSize) {
+        return `${league.name} needs at least ${minPlayInSize} players on the team to enter.`;
       }
       if (
         league.leagueType === 'bring_your_own_team' &&
@@ -628,6 +745,36 @@ export default function LeaguePriorityStep({
         roster.total !== expectedSize
       ) {
         return `${league.name} needs a full team of ${expectedSize}.`;
+      }
+      if (isDoublesTeamSabbaticalLeague(league)) {
+        const alreadyTeamSab = teamSabbaticalsAlreadyRegistered.find((entry) => entry.leagueId === league.id);
+        const ownSab = priorLeagueDecisions.some(
+          (entry) => entry.leagueId === league.id && entry.decision === 'sabbatical',
+        );
+        if (alreadyTeamSab || ownSab) {
+          const continuingPartner = (payload?.continuingSabbaticals ?? []).find(
+            (entry) => entry.leagueId === league.id,
+          );
+          const priorPartner = payload?.priorDoublesPartnerByLeagueId?.[league.id];
+          const sabbaticalPartnerId =
+            alreadyTeamSab?.partnerMemberId ??
+            continuingPartner?.partnerMemberId ??
+            priorPartner?.memberId ??
+            null;
+          const sabbaticalPartnerName =
+            alreadyTeamSab?.partnerName ??
+            continuingPartner?.partnerName ??
+            priorPartner?.name ??
+            'your sabbatical partner';
+          const listedIds = new Set(
+            (priority.teamRosterPlacements ?? []).map((placement) => placement.memberId),
+          );
+          if (sabbaticalPartnerId != null && listedIds.has(sabbaticalPartnerId)) {
+            return alreadyTeamSab
+              ? `Your doubles team with ${sabbaticalPartnerName} already has a sabbatical registered for ${league.name}. Choose a different partner to register a new team.`
+              : `Your doubles team with ${sabbaticalPartnerName} is on sabbatical for ${league.name}. Choose a different partner to register a new team, or remove the sabbatical to return together.`;
+          }
+        }
       }
     }
     const undecided = undecidedPriorLeagueIds({
@@ -662,6 +809,51 @@ export default function LeaguePriorityStep({
     return null;
   };
 
+  const hasTuesdaySelected =
+    !sabbaticalOnly &&
+    !restrictToFreeLeagues &&
+    priorities.some((priority) => leagueById.get(priority.leagueId)?.isPlayInBased === true);
+  const backupWaitlistOptions = useMemo(
+    () =>
+      hasTuesdaySelected
+        ? tuesdayBackupWaitlistOptions({
+            eligibleLeagues,
+            evaluation,
+            existingWaitlistEntries: payload?.existingWaitlistEntries,
+            currentTopWaitlistId: payload?.currentTopWaitlistId,
+          })
+        : [],
+    [hasTuesdaySelected, eligibleLeagues, evaluation, payload?.existingWaitlistEntries, payload?.currentTopWaitlistId],
+  );
+  const hasExistingWaitlists = useMemo(
+    () => backupWaitlistOptions.some((option) => option.isExisting),
+    [backupWaitlistOptions],
+  );
+  const hasActiveByotWaitlist = useMemo(
+    () => backupWaitlistOptions.some((option) => option.isExisting && option.isByot),
+    [backupWaitlistOptions],
+  );
+  const effectiveBackupWaitlistId = useMemo(() => {
+    if (!hasTuesdaySelected || backupWaitlistOptions.length === 0) return null;
+    const validIds = new Set(backupWaitlistOptions.map((option) => option.waitlistId));
+    if (backupWaitlistTouched) {
+      if (tuesdayBackupWaitlistId == null) return null;
+      return validIds.has(tuesdayBackupWaitlistId) ? tuesdayBackupWaitlistId : null;
+    }
+    return initialTuesdayBackupWaitlistId({
+      savedWaitlistId: tuesdayBackupWaitlistId,
+      currentTopWaitlistId: payload?.currentTopWaitlistId,
+      options: backupWaitlistOptions,
+    });
+  }, [
+    hasTuesdaySelected,
+    backupWaitlistOptions,
+    backupWaitlistTouched,
+    tuesdayBackupWaitlistId,
+    payload?.currentTopWaitlistId,
+  ]);
+  const showTuesdayBackupWaitlist = hasTuesdaySelected && backupWaitlistOptions.length > 0;
+
   const handleContinue = async () => {
     const message = firstValidationMessage();
     if (message) {
@@ -669,16 +861,6 @@ export default function LeaguePriorityStep({
       return;
     }
     setValidationMessage(null);
-    for (const leagueName of incompletePlayInLeagueNames(priorities, leagues, registeringCurler.id)) {
-      const proceed = await confirm({
-        title: 'Incomplete roster',
-        message: `You have not entered a full roster for ${leagueName}. The league coordinator will try to help find a team for you, but no guarantee can be made.`,
-        confirmText: 'Continue',
-        cancelText: 'Go back',
-        variant: 'warning',
-      });
-      if (!proceed) return;
-    }
     try {
       await onSave({
         desiredLeagueCount: sabbaticalOnly
@@ -690,9 +872,11 @@ export default function LeaguePriorityStep({
         priorLeagueDecisions: omitLeaveBehindDecisionsForListedLeagues(
           priorLeagueDecisions,
           sabbaticalOnly ? [] : priorities,
+          indexLeaguesById(leagues),
         ),
         basicIceFallbackInterest:
           !allowsBasicIceFallback || evaluation.guaranteedCount > 0 ? null : basicIceFallbackInterest,
+        tuesdayBackupWaitlistId: showTuesdayBackupWaitlist ? effectiveBackupWaitlistId : null,
       });
     } catch (error) {
       showAlert(
@@ -710,10 +894,39 @@ export default function LeaguePriorityStep({
   const showBasicIceFallback = allowsBasicIceFallback && evaluation.guaranteedCount === 0;
   const showLeaguePicker = !sabbaticalOnly && eligibleLeagues.length > 0;
   const showEmptyEligible =
-    !showLeaguePicker && lastSessionLeaguesForDecisions.length === 0 && sabbaticalsToShow.length === 0;
+    !showLeaguePicker &&
+    lastSessionLeaguesForDecisions.length === 0 &&
+    sabbaticalsToShow.length === 0 &&
+    teamSabbaticalsAlreadyRegistered.length === 0;
+
+  const missingExistingPlayInLeagues = leagues.filter(
+    (league) =>
+      league.isPlayInBased === true &&
+      playInEntry[league.id]?.onExistingTeam === true &&
+      (sabbaticalOnly || !priorities.some((priority) => priority.leagueId === league.id)),
+  );
 
   return (
     <div className="space-y-6">
+      {missingExistingPlayInLeagues.map((league) => (
+        <div
+          key={`missing-play-in-${league.id}`}
+          className="app-alert-warning"
+          role="alert"
+        >
+          <p className="font-semibold">
+            You have already been added to a {league.name} team.
+          </p>
+          <p className="mt-1">
+            To continue, go back and choose league play so you register for {league.name} with that team. If this is a
+            mistake, contact{' '}
+            <a className="font-medium underline" href="mailto:membership@trianglecurling.com">
+              membership@trianglecurling.com
+            </a>{' '}
+            ASAP.
+          </p>
+        </div>
+      ))}
       {showEmptyEligible ? (
         <PublicStateCard
           title="No eligible leagues"
@@ -859,6 +1072,31 @@ export default function LeaguePriorityStep({
                       declaredTeamSummary.existingTeam,
                       declaredTeamSummary.teamSize ?? expectedByotRosterSize(league),
                     );
+                  const continuingDoublesSabbaticalReturn = isDoublesTeamSabbaticalLeague(league)
+                    ? (payload?.continuingSabbaticals ?? []).find(
+                        (entry) =>
+                          entry.leagueId === league.id &&
+                          entry.partnerMemberId != null &&
+                          !priorLeagueDecisions.some(
+                            (decision) =>
+                              decision.leagueId === league.id &&
+                              (decision.decision === 'sabbatical' || decision.decision === 'drop'),
+                          ),
+                      )
+                    : undefined;
+                  const lockedTeamMembers = onExistingDeclaredTeam
+                    ? declaredTeamSummary.existingTeam?.members
+                    : continuingDoublesSabbaticalReturn?.partnerMemberId != null
+                      ? [
+                          {
+                            memberId: continuingDoublesSabbaticalReturn.partnerMemberId,
+                            memberName:
+                              continuingDoublesSabbaticalReturn.partnerName ??
+                              memberNameById.get(continuingDoublesSabbaticalReturn.partnerMemberId) ??
+                              'Teammate',
+                          },
+                        ]
+                      : undefined;
                   const canMoveUp = canMovePriority(priorities, item.leagueId, 'up', leagues);
                   const canMoveDown = canMovePriority(priorities, item.leagueId, 'down', leagues);
                   const moveUpTitle = priorityMoveButtonTitle(
@@ -875,6 +1113,7 @@ export default function LeaguePriorityStep({
                     leagues,
                     league.name,
                   );
+                  const isLockedPlayInTeam = league.isPlayInBased === true && onExistingDeclaredTeam;
                   return (
                     <div
                       className={`app-card space-y-3 p-4 transition-[opacity,filter] ${
@@ -887,33 +1126,41 @@ export default function LeaguePriorityStep({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-semibold text-gray-500">{index + 1}.</span>
                             <span className="font-medium text-gray-900">{league.name}</span>
-                            {shouldShowGuaranteeChip(label) ? (
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-xs font-medium ${guaranteeChipClassName(label)}`}
-                                aria-describedby={
-                                  isByotGuaranteedReturnCaveat(label, league, {
-                                    onExistingTeam: onExistingByotTeam,
-                                  })
-                                    ? byotGuaranteedReturnFootnoteId(league, byotReturnCaveatIdPrefix)
-                                    : undefined
-                                }
-                              >
-                                {guaranteeChipLabel(label, league, { onExistingTeam: onExistingByotTeam })}
-                              </span>
-                            ) : null}
+                            <GuaranteeChip
+                              label={label}
+                              league={league}
+                              onExistingTeam={onExistingByotTeam}
+                              ariaDescribedBy={
+                                isByotGuaranteedReturnCaveat(label, league, {
+                                  onExistingTeam: onExistingByotTeam,
+                                })
+                                  ? byotGuaranteedReturnFootnoteId(league, byotReturnCaveatIdPrefix)
+                                  : undefined
+                              }
+                            />
                           </div>
                           <p className="mt-1 text-sm text-gray-600">
                             {leagueRowSubtitle(league, discountClaims)}
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => void requestRemoval(league)}
+                          <span
+                            title={
+                              isLockedPlayInTeam
+                                ? `You have already been added to a ${league.name} team. Contact membership@trianglecurling.com ASAP if this is a mistake.`
+                                : undefined
+                            }
+                            className="inline-flex"
                           >
-                            Remove
-                          </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={isLockedPlayInTeam}
+                              onClick={() => void requestRemoval(league)}
+                            >
+                              Remove
+                            </Button>
+                          </span>
                           <div className="flex flex-col">
                             <span title={moveUpTitle} className="inline-flex">
                               <button
@@ -946,13 +1193,6 @@ export default function LeaguePriorityStep({
                           summary={declaredTeamSummary}
                         />
                       ) : null}
-                      {onExistingDeclaredTeam && league.isPlayInBased && playInSummary ? (
-                        <RegistrationPlayInGuaranteeResult
-                          leagueName={league.name}
-                          summary={playInSummary as RegistrationPlayInEntrySummary}
-                          isReturning={(payload?.priorSeasonLeagueIds ?? []).includes(league.id)}
-                        />
-                      ) : null}
                       {needsRoster && !existingDeclaredTeamIsFull ? (
                         <PriorityRosterField
                           league={league}
@@ -964,13 +1204,19 @@ export default function LeaguePriorityStep({
                           helperText={
                             onExistingDeclaredTeam
                               ? 'You can add remaining players. Teammates already on this team cannot be removed here.'
+                              : continuingDoublesSabbaticalReturn
+                              ? 'Locked to your doubles team from your sabbatical. Choose Extend team sabbatical or Drop below to register with a different partner.'
+                              : declaredTeamSummary?.priorSessionTeam
+                              ? 'Pre-filled from your team last session.'
                               : league.isPlayInBased
-                              ? `List at least ${MIN_PLAY_IN_ROSTER_SIZE} players to enter as a team.`
+                              ? league.format === 'doubles'
+                                ? 'List both players to enter as a team.'
+                                : 'List 3 or 4 players to enter as a team.'
                               : 'Guaranteed return requires a full roster of returning players. Teams with new players go on the waitlist.'
                           }
                           playInCommittedOtherMemberTeams={declaredTeamSummary?.committedOtherMemberTeams}
                           playInCommittedOtherMemberIds={declaredTeamSummary?.committedOtherMemberIds}
-                          lockPlayInTeamMembers={onExistingDeclaredTeam ? declaredTeamSummary.existingTeam?.members : undefined}
+                          lockPlayInTeamMembers={lockedTeamMembers}
                           onChange={(update) => updateRoster(league.id, update)}
                         />
                       ) : null}
@@ -1013,9 +1259,17 @@ export default function LeaguePriorityStep({
                   options={[
                     {
                       value: 'sabbatical',
-                      label: 'Take a sabbatical',
+                      label: isDoublesTeamSabbaticalLeague(removalPrompt.league)
+                        ? 'Take a team sabbatical'
+                        : 'Take a sabbatical',
                       description: canTakeAnotherSabbatical(removalPrompt.league.id)
-                        ? `Hold your return right for a future session. A ${formatCurrency(payload?.sabbaticalFeeMinor ?? 0)} sabbatical fee applies each session you maintain this sabbatical.`
+                        ? isDoublesTeamSabbaticalLeague(removalPrompt.league)
+                          ? (() => {
+                              const partnerName = payload?.priorDoublesPartnerByLeagueId?.[removalPrompt.league.id]?.name;
+                              const teamLabel = partnerName ? `your doubles team's return right (with ${partnerName})` : "your doubles team's return right";
+                              return `Hold ${teamLabel} for a future session. A ${formatCurrency(payload?.sabbaticalFeeMinor ?? 0)} sabbatical fee applies — only one teammate needs to register it. You can still add ${removalPrompt.league.name} with a different partner.`;
+                            })()
+                          : `Hold your return right for a future session. A ${formatCurrency(payload?.sabbaticalFeeMinor ?? 0)} sabbatical fee applies each session you maintain this sabbatical.`
                         : sabbaticalLimitDescription,
                       disabled: !canTakeAnotherSabbatical(removalPrompt.league.id),
                     },
@@ -1057,28 +1311,117 @@ export default function LeaguePriorityStep({
           </div>
           ) : null}
 
-            {sabbaticalsToShow.length > 0 ? (
+          {showTuesdayBackupWaitlist ? (
+            <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 dark:border-gray-700 dark:bg-gray-800/40">
+              <FormField
+                label="Tuesday League back-up waitlist"
+                htmlFor={backupWaitlistInputId}
+                tone="public"
+                helperText={
+                  hasActiveByotWaitlist
+                    ? 'Optional. Because you selected Tuesday Evening, we recommend choosing a waitlist for a back-up league in the event of relegation from the Tuesday League. Team waitlists stay prioritized ahead of individual waitlists.'
+                    : 'Optional. Because you selected Tuesday Evening, we recommend choosing a waitlist for a back-up league in the event of relegation from the Tuesday League.'
+                }
+                helperPlacement="after-label"
+              >
+                <ChoiceInput
+                  inputId={backupWaitlistInputId}
+                  layout="popover"
+                  value={effectiveBackupWaitlistId ?? '__none__'}
+                  placeholder="None (no backup waitlist)"
+                  onChange={(next) => {
+                    setBackupWaitlistTouched(true);
+                    if (next === '__none__' || next == null) {
+                      setTuesdayBackupWaitlistId(null);
+                    } else if (typeof next === 'number') {
+                      setTuesdayBackupWaitlistId(next);
+                    }
+                    setValidationMessage(null);
+                  }}
+                  options={[
+                    ...(!hasExistingWaitlists
+                      ? [
+                          {
+                            value: '__none__' as const,
+                            label: 'None',
+                            description: 'Do not join a backup waitlist right now.',
+                          },
+                        ]
+                      : []),
+                    ...backupWaitlistOptions.map((option) => {
+                      const blockedByByot = hasActiveByotWaitlist && !option.isByot;
+                      const positionSuffix =
+                        option.position != null && option.queueTotal != null
+                          ? ` (#${option.position} of ${option.queueTotal})`
+                          : '';
+                      const description = blockedByByot
+                        ? 'Team waitlists stay prioritized ahead of individual waitlists.'
+                        : option.isCurrentTop
+                          ? `Currently your #1 priority waitlist${positionSuffix}`
+                          : option.isExisting
+                            ? `Already on this waitlist${positionSuffix} · will move to #1 priority`
+                            : hasExistingWaitlists
+                              ? 'Join this waitlist at #1 priority (your other waitlists stay below it).'
+                              : 'Join this waitlist as your #1 priority.';
+                      return {
+                        value: option.waitlistId,
+                        label: option.leagueName,
+                        description,
+                        disabled: blockedByByot,
+                      };
+                    }),
+                  ]}
+                />
+              </FormField>
+            </div>
+          ) : null}
+
+            {sabbaticalsToShow.length > 0 || teamSabbaticalsAlreadyRegistered.length > 0 ? (
               <div role="group" aria-labelledby={sabbaticalsLabelId} className="space-y-3">
                 <h2 id={sabbaticalsLabelId} className="app-section-title">
                   Sabbaticals
                 </h2>
+                {teamSabbaticalsAlreadyRegistered.map((entry) => (
+                  <div key={`team-sab-${entry.sabbaticalId}`} className="app-card space-y-2 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-medium text-gray-900">{entry.leagueName}</div>
+                      <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">
+                        Team sabbatical registered
+                      </span>
+                    </div>
+                    <p className="text-sm text-gray-600">
+                      {entry.registeredByName
+                        ? `${entry.registeredByName} has already registered your doubles team sabbatical for this session ($0.00 due from you).`
+                        : entry.partnerName
+                          ? `Your doubles team sabbatical with ${entry.partnerName} has already been registered for this session ($0.00 due from you).`
+                          : 'Your doubles team sabbatical has already been registered for this session ($0.00 due from you).'}
+                      {!sabbaticalOnly
+                        ? ` You can still add ${entry.leagueName} to your priority list with a different partner (waitlist / subject to availability).`
+                        : ''}
+                    </p>
+                  </div>
+                ))}
                 {sabbaticalsToShow.map((entry) => {
                   const feeText = formatCurrency(entry.sabbaticalFeeMinor);
                   const canReturnToList =
                     !sabbaticalOnly && (!restrictToFreeLeagues || isFreeLeague(leagueById.get(entry.leagueId)));
                   const sabbaticalAvailable = entry.canExtend && canTakeAnotherSabbatical(entry.leagueId);
+                  const isAlreadyOnList = priorities.some((priority) => priority.leagueId === entry.leagueId);
+                  const teamSuffix = entry.isDoublesTeam && entry.partnerName ? ` with ${entry.partnerName}` : '';
                   return (
                     <div key={entry.leagueId} className="app-card space-y-3 p-4">
                       <div>
                         <div className="font-medium text-gray-900">{entry.leagueName}</div>
                         <p className="mt-1 text-sm text-gray-600">
                           {entry.kind !== 'continuing'
-                            ? `Holding a sabbatical for this league (${feeText} this session).`
+                            ? entry.isDoublesTeam
+                              ? `Holding a doubles team sabbatical${teamSuffix} (${feeText} this session — only one teammate needs to register it). You can still add ${entry.leagueName} with a different partner.`
+                              : `Holding a sabbatical for this league (${feeText} this session).`
                             : sabbaticalOnly
-                              ? `You held a sabbatical for this league last session. Extend it (${feeText} this session) or drop it.`
+                              ? `You held a ${entry.isDoublesTeam ? `doubles team sabbatical${teamSuffix}` : 'sabbatical'} for this league last session. Extend it (${feeText} this session) or drop it.`
                               : canReturnToList
-                                ? `You held a sabbatical for this league last session. Extend it (${feeText} this session), return with guaranteed return, or drop it.`
-                                : `You held a sabbatical for this league last session. Extend it (${feeText} this session) or drop it. Basic ice privileges cannot return you to a paid league.`}
+                                ? `You held a ${entry.isDoublesTeam ? `doubles team sabbatical${teamSuffix}` : 'sabbatical'} for this league last session. Extend it (${feeText} this session), return with guaranteed return, or drop it.`
+                                : `You held a ${entry.isDoublesTeam ? `doubles team sabbatical${teamSuffix}` : 'sabbatical'} for this league last session. Extend it (${feeText} this session) or drop it. Basic ice privileges cannot return you to a paid league.`}
                         </p>
                         {entry.kind === 'continuing' &&
                         entry.decision === 'sabbatical' &&
@@ -1101,9 +1444,11 @@ export default function LeaguePriorityStep({
                           options={[
                             {
                               value: 'sabbatical',
-                              label: 'Extend sabbatical',
+                              label: entry.isDoublesTeam ? 'Extend team sabbatical' : 'Extend sabbatical',
                               description: sabbaticalAvailable
-                                ? `Keep your return right for a future session. A ${feeText} sabbatical fee applies this session.`
+                                ? entry.isDoublesTeam
+                                  ? `Keep your doubles team's return right${teamSuffix} for a future session. A ${feeText} sabbatical fee applies — only one teammate needs to register it.`
+                                  : `Keep your return right for a future session. A ${feeText} sabbatical fee applies this session.`
                                 : !entry.canExtend
                                   ? entry.extensionBlockedMessage ??
                                     'The configured sabbatical duration limit has been reached for this league.'
@@ -1129,8 +1474,12 @@ export default function LeaguePriorityStep({
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {canReturnToList ? (
-                            <Button type="button" variant="secondary" onClick={() => addLeague(entry.leagueId)}>
-                              Return to priority list
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              onClick={() => returnFromSabbatical(entry.leagueId)}
+                            >
+                              {isAlreadyOnList ? 'Cancel team sabbatical' : 'Return to priority list'}
                             </Button>
                           ) : null}
                           <Button

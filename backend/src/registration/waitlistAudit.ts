@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray, or } from 'drizzle-orm';
 import { getDatabaseConfig } from '../db/config.js';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import type {
@@ -29,6 +29,89 @@ type WaitlistEntryRow = {
   decline_count?: number;
   source_registration_id?: number | null;
 };
+
+export const WAITLIST_AUDIT_PREVIEW_LIMIT = 100;
+
+export const WAITLIST_AUDIT_EVENT_TYPES = [
+  { id: 'join', label: 'Joined' },
+  { id: 'reorder', label: 'Reordered' },
+  { id: 'removed', label: 'Removed' },
+  { id: 'offer', label: 'Offers' },
+  { id: 'placed', label: 'Placed' },
+  { id: 'skipped', label: 'Skipped' },
+  { id: 'decline', label: 'Declines' },
+  { id: 'priority', label: 'Priority changed' },
+  { id: 'correction', label: 'Corrected' },
+  { id: 'rollover', label: 'Rolled over' },
+  { id: 'freeze', label: 'Frozen' },
+] as const;
+
+export type WaitlistAuditEventTypeId = (typeof WAITLIST_AUDIT_EVENT_TYPES)[number]['id'];
+
+const WAITLIST_AUDIT_ACTION_EVENT_TYPE = {
+  entry_created: 'join',
+  entry_removed: 'removed',
+  entry_reordered: 'reorder',
+  entry_moved_to_bottom: 'reorder',
+  entry_rolled_over: 'rollover',
+  entry_converted_add_to_replace: 'correction',
+  entry_converted_replace_to_add: 'correction',
+  replacement_league_changed: 'correction',
+  offer_sent: 'offer',
+  offer_accepted: 'offer',
+  offer_declined: 'offer',
+  offer_cancelled: 'offer',
+  offer_expired_accepted: 'offer',
+  offer_expired_declined: 'offer',
+  decline_count_changed: 'decline',
+  entry_placed: 'placed',
+  staff_correction: 'correction',
+  offer_preference_changed: 'priority',
+  entry_preference_skipped: 'skipped',
+  entry_priority_changed: 'priority',
+  waitlist_frozen: 'freeze',
+  frozen_count_changed: 'freeze',
+} as const satisfies Record<WaitlistAuditActionSqlite, WaitlistAuditEventTypeId>;
+
+export function isWaitlistAuditEventTypeId(value: string): value is WaitlistAuditEventTypeId {
+  return WAITLIST_AUDIT_EVENT_TYPES.some((type) => type.id === value);
+}
+
+export function waitlistAuditEventTypeForAction(action: WaitlistAuditActionSqlite): {
+  id: WaitlistAuditEventTypeId;
+  label: string;
+} {
+  const id = WAITLIST_AUDIT_ACTION_EVENT_TYPE[action];
+  const match = WAITLIST_AUDIT_EVENT_TYPES.find((type) => type.id === id);
+  if (!match) {
+    throw new Error(`Waitlist audit action ${action} is not mapped to an event type.`);
+  }
+  return match;
+}
+
+export function waitlistAuditActionsForEventType(eventType: WaitlistAuditEventTypeId): WaitlistAuditActionSqlite[] {
+  return (Object.entries(WAITLIST_AUDIT_ACTION_EVENT_TYPE) as Array<[WaitlistAuditActionSqlite, WaitlistAuditEventTypeId]>)
+    .filter(([, id]) => id === eventType)
+    .map(([action]) => action);
+}
+
+/** Audit rows for a waitlist, including events stored against any attached league. */
+export function waitlistAuditEventScope(waitlistId: number) {
+  const { db, schema } = getDrizzleDb();
+  return or(
+    inArray(
+      schema.waitlistAuditEvents.league_id,
+      db.select({ id: schema.leagues.id }).from(schema.leagues).where(eq(schema.leagues.waitlist_id, waitlistId)),
+    ),
+    inArray(
+      schema.waitlistAuditEvents.waitlist_entry_id,
+      db
+        .select({ id: schema.waitlistEntries.id })
+        .from(schema.waitlistEntries)
+        .where(eq(schema.waitlistEntries.waitlist_id, waitlistId)),
+    ),
+  );
+}
 
 export type WaitlistAuditInput = {
   waitlistEntryId?: number | null;

@@ -123,6 +123,7 @@ type WaitlistDetail = {
     memberEmail: string;
     temporary: boolean;
   }>;
+  auditEventTotal: number;
   auditEvents: Array<{
     id: number;
     action: string;
@@ -1082,6 +1083,19 @@ function WaitlistDetailPage({ waitlistId }: { waitlistId: number }) {
               <p className="text-sm text-gray-500">No audit events yet.</p>
             )}
           </div>
+          {data.auditEventTotal > data.auditEvents.length ? (
+            <div className="mt-4 flex flex-col gap-2 border-t border-gray-200 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-gray-700">
+              <p className="text-sm text-gray-500">
+                Showing the latest {data.auditEvents.length} of {data.auditEventTotal} events.
+              </p>
+              <Link
+                to={`/waitlists/${waitlistId}/history`}
+                className="text-sm font-medium text-primary-teal-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-teal/40 rounded-sm"
+              >
+                Show full history
+              </Link>
+            </div>
+          ) : null}
         </section>
 
         <WaitlistEntryPriorityDialog

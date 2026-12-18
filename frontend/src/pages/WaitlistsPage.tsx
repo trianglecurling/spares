@@ -51,9 +51,6 @@ type MemberWaitlistEntry = {
   priorityRank: number;
   queuePosition: number | null;
   queueTotal: number | null;
-  desiredLeagueCount: number | null;
-  offerResponsePreference?: string;
-  offerResponsePreferenceLabel?: string;
   pendingOffer: { id: number; offerType: string; expiresAt: string } | null;
   requiresByotRoster: boolean;
   attachedLeagues: AttachedLeague[];
@@ -399,7 +396,6 @@ function MyWaitlistsPanel({
         priorityRank: current.length + 1,
         queuePosition: null,
         queueTotal: null,
-        desiredLeagueCount: null,
         pendingOffer: null,
         requiresByotRoster: waitlist.requiresByotRoster,
         attachedLeagues: waitlist.attachedLeagues,
@@ -443,17 +439,35 @@ function MyWaitlistsPanel({
     .map((placement) => placement.memberId)
     .filter((id) => id !== member?.id);
 
+  const registrationNotice = (
+    <div className="app-alert-warning" role="note">
+      <p>
+        <strong>Important:</strong> In order to gain entry to a league, it <strong>MUST</strong> be on your
+        registration for that session. If you are on the waitlist but do not include it in your registration, you
+        will be passed up if an opening is available.
+      </p>
+    </div>
+  );
+
   if (loading) {
-    return <AppStateCard title="Loading your waitlists" description="Gathering the waitlists you are on." />;
+    return (
+      <>
+        {registrationNotice}
+        <AppStateCard title="Loading your waitlists" description="Gathering the waitlists you are on." />
+      </>
+    );
   }
 
   if (error || !payload) {
     return (
-      <AppStateCard
-        title="Unable to load your waitlists"
-        description={error ?? 'Your waitlists could not be loaded.'}
-        action={<Button onClick={() => void load()}>Try again</Button>}
-      />
+      <>
+        {registrationNotice}
+        <AppStateCard
+          title="Unable to load your waitlists"
+          description={error ?? 'Your waitlists could not be loaded.'}
+          action={<Button onClick={() => void load()}>Try again</Button>}
+        />
+      </>
     );
   }
 
@@ -461,6 +475,7 @@ function MyWaitlistsPanel({
 
   return (
     <>
+      {registrationNotice}
       <AppPageControlsRow
         left={
           editing ? (
@@ -685,17 +700,7 @@ function MemberWaitlistRow({
           {entry.addedByMemberName ? (
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">Added by {entry.addedByMemberName}</p>
           ) : null}
-          <p className="mt-1 text-xs text-gray-500">
-            {[
-              queue,
-              entry.offerResponsePreferenceLabel ? `If a spot opens: ${entry.offerResponsePreferenceLabel}` : null,
-              entry.desiredLeagueCount != null
-                ? `Wants up to ${entry.desiredLeagueCount} ${entry.desiredLeagueCount === 1 ? 'league' : 'leagues'}`
-                : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
+          {queue ? <p className="mt-1 text-xs text-gray-500">{queue}</p> : null}
           {entry.pendingOffer ? (
             <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">Pending offer</p>
           ) : null}

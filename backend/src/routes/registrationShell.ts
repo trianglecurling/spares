@@ -237,6 +237,7 @@ const leaguePrioritiesSchema = z.object({
     )
     .optional(),
   basicIceFallbackInterest: z.boolean().nullable().optional(),
+  tuesdayBackupWaitlistId: z.number().int().positive().nullable().optional(),
 });
 
 const guestPreviewSchema = z.object({
@@ -292,6 +293,7 @@ const guestSubmitSchema = z.object({
   desiredLeagueCount: z.number().int().min(1).max(MAX_DESIRED_LEAGUE_COUNT).nullable().optional(),
   priorities: z.array(leaguePrioritySchema).optional(),
   basicIceFallbackInterest: z.boolean().nullable().optional(),
+  tuesdayBackupWaitlistId: z.number().int().positive().nullable().optional(),
 });
 
 const idParamsJsonSchema = {

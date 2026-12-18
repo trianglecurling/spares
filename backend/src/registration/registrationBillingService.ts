@@ -85,6 +85,7 @@ function billingLeagueConfig(
     waitlist_id: number | null;
     is_play_in_based?: number;
     is_junior_recreational?: number;
+    exempt_from_return_quota?: number;
     allows_sabbatical: number;
   },
   defaultLeagueFeeMinor: number,
@@ -106,6 +107,7 @@ function billingLeagueConfig(
     waitlistId: row.waitlist_id,
     isPlayInBased: row.is_play_in_based === 1,
     isJuniorRecreational: row.is_junior_recreational === 1,
+    exemptFromReturnQuota: row.exempt_from_return_quota === 1,
     allowsSabbatical: row.allows_sabbatical === 1,
     discountEligible: true,
   };

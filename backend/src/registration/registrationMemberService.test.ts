@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  isDeferredRegistrationPaymentState,
+  orderMetadataWasNotStartedByRegistrant,
   registrationAmountDueMinor,
   registrationAmountPaidMinor,
   registrationDisplayedPaymentAmounts,
+  registrationEstimatedMaximumDueMinor,
 } from './registrationMemberService.js';
 
 describe('registrationAmountDueMinor', () => {
@@ -85,5 +88,89 @@ describe('registrationDisplayedPaymentAmounts', () => {
         paidMinor: 20800,
       }),
     ).toEqual({ amountDueMinor: 25000, amountPaidMinor: 20800 });
+  });
+});
+
+describe('registrationEstimatedMaximumDueMinor', () => {
+  test('returns the upper bound for deferred play-in/placement registrations (e.g. $0.00 - $125.00)', () => {
+    expect(
+      isDeferredRegistrationPaymentState({
+        registrationStatus: 'awaiting_placement',
+        paymentStatus: 'deferred',
+      }),
+    ).toBe(true);
+
+    expect(
+      registrationEstimatedMaximumDueMinor({
+        registrationStatus: 'awaiting_placement',
+        paymentStatus: 'deferred',
+        amountDueMinor: 0,
+        feePreviewEstimatedMaximumTotalDueMinor: 12500,
+        paidMinor: 0,
+      }),
+    ).toBe(12500);
+  });
+
+  test('returns null once payment is settled, paid, or canceled', () => {
+    expect(
+      registrationEstimatedMaximumDueMinor({
+        registrationStatus: 'awaiting_payment',
+        paymentStatus: 'awaiting_payment',
+        amountDueMinor: 12500,
+        feePreviewEstimatedMaximumTotalDueMinor: 12500,
+      }),
+    ).toBeNull();
+
+    expect(
+      registrationEstimatedMaximumDueMinor({
+        registrationStatus: 'confirmed',
+        paymentStatus: 'paid',
+        amountDueMinor: 0,
+        feePreviewEstimatedMaximumTotalDueMinor: 12500,
+      }),
+    ).toBeNull();
+
+    expect(
+      registrationEstimatedMaximumDueMinor({
+        registrationStatus: 'cancelled',
+        paymentStatus: 'deferred',
+        amountDueMinor: 0,
+        feePreviewEstimatedMaximumTotalDueMinor: 12500,
+      }),
+    ).toBeNull();
+  });
+
+  test('subtracts already-paid amounts from the ceiling and never drops below amountDueMinor', () => {
+    expect(
+      registrationEstimatedMaximumDueMinor({
+        registrationStatus: 'awaiting_placement',
+        paymentStatus: 'deferred',
+        amountDueMinor: 0,
+        feePreviewEstimatedMaximumTotalDueMinor: 25000,
+        paidMinor: 12500,
+      }),
+    ).toBe(12500);
+
+    expect(
+      registrationEstimatedMaximumDueMinor({
+        registrationStatus: 'awaiting_staff_review',
+        paymentStatus: 'deferred',
+        amountDueMinor: 12500,
+        feePreviewEstimatedMaximumTotalDueMinor: null,
+      }),
+    ).toBe(12500);
+  });
+});
+
+describe('orderMetadataWasNotStartedByRegistrant', () => {
+  test('recognizes pay-later and staff-triggered payment links', () => {
+    expect(orderMetadataWasNotStartedByRegistrant({ payLater: true })).toBe(true);
+    expect(orderMetadataWasNotStartedByRegistrant({ triggeredByStaffMemberId: 42 })).toBe(true);
+    expect(orderMetadataWasNotStartedByRegistrant(JSON.stringify({ adjustedByStaffMemberId: 7 }))).toBe(true);
+  });
+
+  test('returns false for member-initiated checkout orders', () => {
+    expect(orderMetadataWasNotStartedByRegistrant({ registrationId: 10, invoiceId: 5 })).toBe(false);
+    expect(orderMetadataWasNotStartedByRegistrant(null)).toBe(false);
   });
 });

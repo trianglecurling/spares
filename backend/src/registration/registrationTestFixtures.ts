@@ -27,6 +27,7 @@ export function league(overrides: Partial<LeagueConfig> = {}): LeagueConfig {
     allowsWaitlist: true,
     isPlayInBased: false,
     isJuniorRecreational: false,
+    exemptFromReturnQuota: false,
     allowsSabbatical: true,
     predecessorLeagueId: 90,
     successorLeagueId: null,

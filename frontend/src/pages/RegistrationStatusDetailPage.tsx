@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCallback, useEffect, useState } from 'react';
 import { AppPage, AppPageHeader } from '../components/AppPage';
 import AppStateCard from '../components/AppStateCard';
@@ -8,16 +8,14 @@ import RegistrationViewEditModals, {
 } from '../components/registration/RegistrationViewEditModals';
 import RegistrationCollectedDetails from '../components/registration/RegistrationCollectedDetails';
 import type { RegistrationCollectedDetailsFields } from '../components/registration/registrationCollectedDetailsShared';
-import type {
-  RegistrationByotDeclaredTeamSummary,
-  RegistrationPlayInEntrySummary,
-} from '../components/registration/registrationViewEditShared';
 import {
-  guaranteeChipClassName,
-  guaranteeChipLabel,
-  shouldShowGuaranteeChip,
-  type LeaguePriorityGuaranteeLabel,
-} from '../components/registration/leaguePriorityShared';
+  formatEstimatedTotalRange,
+  registrationAmountIsEstimated,
+  type RegistrationByotDeclaredTeamSummary,
+  type RegistrationPlayInEntrySummary,
+} from '../components/registration/registrationViewEditShared';
+import { GuaranteeChip } from '../components/registration/GuaranteeChip';
+import { type LeaguePriorityGuaranteeLabel } from '../components/registration/leaguePriorityShared';
 import { playInEntryTeamMembersText } from '../components/registration/RegistrationPlayInEntryPanel';
 import { useAlert } from '../contexts/AlertContext';
 import { useConfirm } from '../contexts/ConfirmContext';
@@ -107,7 +105,9 @@ type RegistrationDetail = {
   payment: {
     status: string;
     amountDueMinor: number | null;
+    estimatedMaximumDueMinor?: number | null;
     amountPaidMinor: number | null;
+    receiptOrderToken?: string | null;
     paymentLink: string | null;
     deferredReason: string | null;
   };
@@ -119,6 +119,7 @@ type RegistrationDetail = {
 function label(value: string | null | undefined) {
   if (!value) return 'Not available';
   if (value === 'cancelled') return 'Canceled';
+  if (value === 'awaiting_payment') return 'Payment due';
   return value.replace(/_/g, ' ');
 }
 
@@ -291,7 +292,41 @@ export default function RegistrationStatusDetailPage() {
                 <p>Membership/program: {label(detail.registration.membershipOption)}</p>
                 <p>Registration status: {label(detail.registration.registrationStatus)}</p>
                 <p>Payment status: {label(detail.payment.status)}</p>
-                <p>Amount due: {money(detail.payment.amountDueMinor)}</p>
+                <p>
+                  {isPaidRegistration ? (
+                    <>
+                      Amount paid: {money(detail.payment.amountPaidMinor ?? 0)}
+                      {detail.payment.receiptOrderToken ? (
+                        <>
+                          {' '}
+                          (
+                          <Link
+                            to={`/payments/${encodeURIComponent(detail.payment.receiptOrderToken)}`}
+                            className="text-primary-teal-link hover:underline"
+                          >
+                            receipt
+                          </Link>
+                          )
+                        </>
+                      ) : null}
+                    </>
+                  ) : registrationAmountIsEstimated({
+                        registrationStatus: detail.registration.registrationStatus,
+                        paymentStatus: detail.payment.status,
+                      })
+                    ? `Estimated amount due: ${
+                        detail.payment.amountDueMinor != null &&
+                        detail.payment.estimatedMaximumDueMinor != null &&
+                        detail.payment.estimatedMaximumDueMinor > detail.payment.amountDueMinor
+                          ? formatEstimatedTotalRange(
+                              detail.payment.amountDueMinor,
+                              detail.payment.estimatedMaximumDueMinor,
+                              (minor) => money(minor),
+                            )
+                          : money(detail.payment.amountDueMinor)
+                      }`
+                    : `Amount due: ${money(detail.payment.amountDueMinor)}`}
+                </p>
               </div>
               <RegistrationCollectedDetails fields={detail.registration} />
               {detail.registration.membershipCommitteeComments ? (
@@ -302,9 +337,16 @@ export default function RegistrationStatusDetailPage() {
                   </p>
                 </div>
               ) : null}
-              {isPaidRegistration && !canEdit && canCancel ? (
+              {isPaidRegistration && !canEdit ? (
                 <p className="text-sm text-gray-600 dark:text-gray-300">
-                  Paid registrations cannot be edited. During priority registration, you can cancel this registration to receive a full refund and register again.
+                  If you need to make changes to your registration, please contact{' '}
+                  <a
+                    href="mailto:membership@trianglecurling.com"
+                    className="text-primary-teal-link hover:underline"
+                  >
+                    membership@trianglecurling.com
+                  </a>
+                  .
                 </p>
               ) : null}
               {detail.payment.paymentLink &&
@@ -354,17 +396,10 @@ export default function RegistrationStatusDetailPage() {
                           <p className="font-medium">
                             {priority.priorityRank}. {priority.leagueName}
                           </p>
-                          {shouldShowGuaranteeChip(priority.guaranteeLabel) ? (
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${guaranteeChipClassName(
-                                priority.guaranteeLabel,
-                              )}`}
-                            >
-                              {guaranteeChipLabel(priority.guaranteeLabel, {
-                                isPlayInBased: priority.isPlayInBased === true,
-                              })}
-                            </span>
-                          ) : null}
+                          <GuaranteeChip
+                            label={priority.guaranteeLabel}
+                            league={{ isPlayInBased: priority.isPlayInBased === true }}
+                          />
                         </div>
                         {waitlistEntry ? (
                           <p className="text-sm text-gray-600 dark:text-gray-300">
@@ -379,11 +414,6 @@ export default function RegistrationStatusDetailPage() {
                         ) : priority.teamRosterDisplay ? (
                           <p className="text-sm text-gray-600 dark:text-gray-300">
                             Team roster: {priority.teamRosterDisplay}
-                          </p>
-                        ) : null}
-                        {playInSummary && !playInSummary.guaranteed ? (
-                          <p className="text-sm text-gray-600 dark:text-gray-300">
-                            Play-in league. Your team plays for entry this session.
                           </p>
                         ) : null}
                       </div>

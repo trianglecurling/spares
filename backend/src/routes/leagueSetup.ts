@@ -252,6 +252,7 @@ const managerAddSchema = z.object({
 
 const sabbaticalAddSchema = z.object({
   memberId: z.number().int().positive(),
+  partnerMemberId: z.number().int().positive().nullable().optional(),
   reason: z.string().min(1),
 });
 
@@ -1694,6 +1695,7 @@ export async function leagueSetupRoutes(fastify: FastifyInstance) {
         return await addLeagueSabbatical({
           leagueId,
           memberId: body.memberId,
+          partnerMemberId: body.partnerMemberId ?? null,
           reason: body.reason,
           actorMemberId: member.id,
         });

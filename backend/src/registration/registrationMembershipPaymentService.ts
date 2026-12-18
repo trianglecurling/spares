@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 import { getDatabaseConfig } from '../db/config.js';
 import { getDrizzleDb } from '../db/drizzle-db.js';
@@ -347,6 +347,7 @@ function mapLeagueConfig(
     waitlist_id: number | null;
     is_play_in_based?: number;
     is_junior_recreational?: number;
+    exempt_from_return_quota?: number;
     allows_sabbatical: number;
     predecessor_league_id: number | null;
     successor_league_id: number | null;
@@ -376,6 +377,7 @@ function mapLeagueConfig(
     waitlistId: row.waitlist_id,
     isPlayInBased: row.is_play_in_based === 1,
     isJuniorRecreational: row.is_junior_recreational === 1,
+    exemptFromReturnQuota: row.exempt_from_return_quota === 1,
     allowsSabbatical: row.allows_sabbatical === 1,
     predecessorLeagueId: row.predecessor_league_id,
     successorLeagueId: row.successor_league_id,
@@ -460,7 +462,7 @@ async function registrationSummaryLines(context: RegistrationContext): Promise<s
     lines.push(line);
   }
 
-  for (const selection of omitLeaveBehindSelectionsForListedLeagues(context.selections, context.priorities)) {
+  for (const selection of omitLeaveBehindSelectionsForListedLeagues(context.selections, context.priorities, context.leagues)) {
     const leagueName = selection.leagueId ? context.leagues[selection.leagueId]?.name : null;
     const label = SELECTION_TYPE_LABELS[selection.selectionType] ?? selection.selectionType.replace(/_/g, ' ');
     lines.push(leagueName ? `${label}: ${leagueName}` : label);
@@ -811,23 +813,54 @@ async function loadExistingSabbaticals(memberId: number): Promise<RegistrationCo
   const rows = await db
     .select()
     .from(schema.curlingLeagueSabbaticals)
-    .where(eq(schema.curlingLeagueSabbaticals.member_id, memberId));
-  return rows.map((row) => ({
-    id: row.id,
-    originalLeagueId: row.original_league_id,
-    currentLeagueId: row.current_league_id,
-    firstSabbaticalLeagueId: row.first_sabbatical_league_id,
-    firstSabbaticalStartDate: normalizeDate(row.first_sabbatical_start_date),
-    status: row.status,
-    staffOverride: row.staff_override === 1,
-  }));
+    .where(
+      or(
+        eq(schema.curlingLeagueSabbaticals.member_id, memberId),
+        eq(schema.curlingLeagueSabbaticals.partner_member_id, memberId),
+      ),
+    );
+  const relatedMemberIds = Array.from(
+    new Set(
+      rows
+        .flatMap((row) => [row.member_id, row.partner_member_id])
+        .filter((id): id is number => id != null),
+    ),
+  );
+  const memberNamesById = new Map<number, string>();
+  if (relatedMemberIds.length > 0) {
+    const memberRows = await db
+      .select({ id: schema.members.id, name: schema.members.name })
+      .from(schema.members)
+      .where(inArray(schema.members.id, relatedMemberIds));
+    for (const member of memberRows) {
+      memberNamesById.set(member.id, member.name);
+    }
+  }
+  return rows.map((row) => {
+    const otherPartnerId = row.member_id === memberId ? row.partner_member_id ?? null : row.member_id;
+    return {
+      id: row.id,
+      memberId: row.member_id,
+      partnerMemberId: row.partner_member_id ?? null,
+      partnerName: otherPartnerId != null ? memberNamesById.get(otherPartnerId) ?? null : null,
+      registeredByName: memberNamesById.get(row.member_id) ?? null,
+      sourceRegistrationId: row.source_registration_id ?? null,
+      originalLeagueId: row.original_league_id,
+      currentLeagueId: row.current_league_id,
+      firstSabbaticalLeagueId: row.first_sabbatical_league_id,
+      firstSabbaticalStartDate: normalizeDate(row.first_sabbatical_start_date),
+      status: row.status,
+      staffOverride: row.staff_override === 1,
+    };
+  });
 }
 
 /**
  * Members who hold a return right for each bring-your-own-team league: anyone on
  * the predecessor roster, plus anyone with an active sabbatical that matches the
- * league lineage. The priority page uses this to decide whether a declared team
- * earns a guaranteed return.
+ * league lineage. If a doubles team has an active sabbatical for the current
+ * session (`currentLeagueId === league.id`), neither partner holds a return
+ * guarantee for a different doubles team in that session.
  */
 async function loadReturnEligibleMemberIdsByLeagueId(
   leagues: Record<number, LeagueConfig>,
@@ -871,6 +904,7 @@ async function loadReturnEligibleMemberIdsByLeagueId(
   const sabbaticalRows = await db
     .select({
       memberId: schema.curlingLeagueSabbaticals.member_id,
+      partnerMemberId: schema.curlingLeagueSabbaticals.partner_member_id,
       originalLeagueId: schema.curlingLeagueSabbaticals.original_league_id,
       currentLeagueId: schema.curlingLeagueSabbaticals.current_league_id,
       status: schema.curlingLeagueSabbaticals.status,
@@ -881,15 +915,31 @@ async function loadReturnEligibleMemberIdsByLeagueId(
   const result: Record<number, number[]> = {};
   for (const league of byotLeagues) {
     const eligible = new Set(membersByPredecessor.get(league.predecessorLeagueId!) ?? []);
+    const currentSessionSabbaticalMembers = new Set<number>();
     for (const sabbatical of sabbaticalRows) {
+      if (
+        sabbatical.currentLeagueId === league.id &&
+        (sabbatical.status === 'active' || sabbatical.status === 'staff_overridden')
+      ) {
+        currentSessionSabbaticalMembers.add(sabbatical.memberId);
+        if (sabbatical.partnerMemberId != null) {
+          currentSessionSabbaticalMembers.add(sabbatical.partnerMemberId);
+        }
+        continue;
+      }
       if (
         sabbatical.currentLeagueId === league.predecessorLeagueId ||
         sabbatical.originalLeagueId === league.predecessorLeagueId ||
-        sabbatical.currentLeagueId === league.id ||
         sabbatical.originalLeagueId === league.id
       ) {
         eligible.add(sabbatical.memberId);
+        if (sabbatical.partnerMemberId != null) {
+          eligible.add(sabbatical.partnerMemberId);
+        }
       }
+    }
+    for (const memberId of currentSessionSabbaticalMembers) {
+      eligible.delete(memberId);
     }
     result[league.id] = [...eligible];
   }
@@ -1087,7 +1137,7 @@ async function buildRegistrationContextFromSourceRow(
   const [loadedLeagues, loadedSelections, priorities, activeLeagueIds, existingSabbaticals, existingWaitlistEntries, juniorAssistance] =
     leagueState;
   const leagues = filterLeaguesForSpecialLink(loadedLeagues, specialLinkConstraints);
-  const selections = omitLeaveBehindSelectionsForListedLeagues(loadedSelections, priorities);
+  const selections = omitLeaveBehindSelectionsForListedLeagues(loadedSelections, priorities, leagues);
   const participatedLeagueIds = Array.from(
     new Set([...options.completedSessions.map((session) => session.leagueId), ...activeLeagueIds])
   );
@@ -1104,17 +1154,25 @@ async function buildRegistrationContextFromSourceRow(
       })
     : undefined;
 
-  const { loadByotDeclaredTeamContextsForRegistration } = await import('./byotDeclaredTeamService.js');
-  const byotEntry =
+  const { loadByotDeclaredTeamContextsForRegistration, loadPriorSessionDoublesPartnersByLeagueId } = await import(
+    './byotDeclaredTeamService.js'
+  );
+  const [byotEntry, priorDoublesPartnerByLeagueId] =
     Object.keys(leagues).length > 0
-      ? await loadByotDeclaredTeamContextsForRegistration({
-          memberId,
-          registrationId: options.registrationId,
-          leagues,
-        })
-      : undefined;
+      ? await Promise.all([
+          loadByotDeclaredTeamContextsForRegistration({
+            memberId,
+            registrationId: options.registrationId,
+            leagues,
+          }),
+          memberId
+            ? loadPriorSessionDoublesPartnersByLeagueId({ memberId, leagues })
+            : Promise.resolve({}),
+        ])
+      : [undefined, {}];
 
   return {
+    currentRegistrationId: options.registrationId ?? null,
     season: {
       id: window.season.id,
       name: window.season.name ?? '',
@@ -1153,6 +1211,7 @@ async function buildRegistrationContextFromSourceRow(
     activeLeagueIds,
     participatedLeagueIds,
     returnEligibleMemberIdsByLeagueId,
+    priorDoublesPartnerByLeagueId,
     existingSabbaticals,
     existingWaitlistEntries,
     leagues,
@@ -1489,6 +1548,7 @@ export async function updateMembership(registrationId: number, actor: Member, in
         experience_self_reported_years: skipLeaguePlay ? null : registration.experience_self_reported_years,
         desired_league_count: skipLeaguePlay ? null : registration.desired_league_count,
         basic_ice_fallback_interest: skipLeaguePlay ? null : registration.basic_ice_fallback_interest,
+        tuesday_backup_waitlist_id: skipLeaguePlay ? null : registration.tuesday_backup_waitlist_id,
         usa_curling_membership_opt_in: usaCurlingMembershipOptIn,
         uswca_membership_opt_in: uswcaMembershipOptIn,
         updated_at: sql`CURRENT_TIMESTAMP`,
@@ -2112,6 +2172,7 @@ function sabbaticalFeeForLeague(feePreview: RegistrationFeePreview, leagueId: nu
 type SabbaticalPersistenceRow = {
   id: number;
   member_id: number;
+  partner_member_id?: number | null;
   original_league_id: number;
   current_league_id: number;
   first_sabbatical_league_id: number;
@@ -2144,7 +2205,15 @@ function findActiveLineageSabbaticalRow(
 
 async function loadMemberSabbaticalRows(tx: any, memberId: number): Promise<SabbaticalPersistenceRow[]> {
   const { schema } = getDrizzleDb();
-  return tx.select().from(schema.curlingLeagueSabbaticals).where(eq(schema.curlingLeagueSabbaticals.member_id, memberId));
+  return tx
+    .select()
+    .from(schema.curlingLeagueSabbaticals)
+    .where(
+      or(
+        eq(schema.curlingLeagueSabbaticals.member_id, memberId),
+        eq(schema.curlingLeagueSabbaticals.partner_member_id, memberId),
+      ),
+    );
 }
 
 async function persistSabbaticalDecisions(input: {
@@ -2212,6 +2281,12 @@ async function persistRegistrationSabbaticals(input: {
     const endDate = league.lastDayOfPlay ?? league.endDate;
     const lineageRow = findActiveLineageSabbaticalRow(memberRows, league);
     let sabbaticalId = lineageRow?.id;
+    const isDoublesTeamSabbatical = league.leagueType === 'bring_your_own_team' && league.format === 'doubles';
+    const resolvedPartnerMemberId = isDoublesTeamSabbatical
+      ? (lineageRow?.partner_member_id != null
+          ? lineageRow.partner_member_id
+          : input.context.priorDoublesPartnerByLeagueId?.[leagueId]?.memberId ?? null)
+      : null;
 
     if (sabbaticalId) {
       await input.tx
@@ -2219,6 +2294,9 @@ async function persistRegistrationSabbaticals(input: {
         .set({
           current_league_id: leagueId,
           source_registration_id: input.registrationId,
+          ...(isDoublesTeamSabbatical && lineageRow?.partner_member_id == null && resolvedPartnerMemberId != null
+            ? { partner_member_id: resolvedPartnerMemberId }
+            : {}),
           status: 'active',
           updated_at: sql`CURRENT_TIMESTAMP`,
         })
@@ -2229,12 +2307,19 @@ async function persistRegistrationSabbaticals(input: {
         .from(schema.curlingLeagueSabbaticals)
         .where(
           and(
-            eq(schema.curlingLeagueSabbaticals.member_id, input.curlerMemberId),
+            or(
+              eq(schema.curlingLeagueSabbaticals.member_id, input.curlerMemberId),
+              eq(schema.curlingLeagueSabbaticals.partner_member_id, input.curlerMemberId),
+            ),
             eq(schema.curlingLeagueSabbaticals.current_league_id, leagueId),
             eq(schema.curlingLeagueSabbaticals.source_registration_id, input.registrationId)
           )
         )
         .limit(1);
+      const lineageKey =
+        isDoublesTeamSabbatical && resolvedPartnerMemberId != null
+          ? `${[input.curlerMemberId, resolvedPartnerMemberId].sort((a, b) => a - b).join('+')}:${leagueId}`
+          : `${input.curlerMemberId}:${leagueId}`;
       sabbaticalId =
         existingForRegistration?.id ??
         (
@@ -2242,7 +2327,8 @@ async function persistRegistrationSabbaticals(input: {
             .insert(schema.curlingLeagueSabbaticals)
             .values({
               member_id: input.curlerMemberId,
-              lineage_key: `${input.curlerMemberId}:${leagueId}`,
+              partner_member_id: resolvedPartnerMemberId,
+              lineage_key: lineageKey,
               original_league_id: leagueId,
               current_league_id: leagueId,
               source_registration_id: input.registrationId,
@@ -2554,6 +2640,8 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
       waitlistedLeagueIds: initialEvaluation.entries
         .filter((entry) => entry.label === 'waitlisted')
         .map((entry) => entry.leagueId),
+      keepWaitlistIds:
+        registration.tuesday_backup_waitlist_id != null ? [registration.tuesday_backup_waitlist_id] : undefined,
     });
     await removeOrphanedRegistrationRosterPlacements({
       registrationId: input.registrationId,
@@ -2673,6 +2761,8 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
       waitlistedLeagueIds: evaluation.priorityEvaluation.entries
         .filter((entry) => entry.label === 'waitlisted')
         .map((entry) => entry.leagueId),
+      keepWaitlistIds:
+        registration.tuesday_backup_waitlist_id != null ? [registration.tuesday_backup_waitlist_id] : undefined,
       priorityLeagueIds: context.priorities.map((priority) => priority.leagueId),
     });
     await persistRegistrationWaitlists({
@@ -2684,6 +2774,19 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
       evaluation: evaluation.priorityEvaluation,
       notifications: waitlistNotifications,
     });
+    {
+      const { persistTuesdayBackupWaitlist } = await import('./tuesdayBackupWaitlist.js');
+      await persistTuesdayBackupWaitlist({
+        tx,
+        registrationId: input.registrationId,
+        actorMemberId: input.actor.id,
+        curlerMemberId: registration.curler_member_id,
+        context,
+        evaluation: evaluation.priorityEvaluation,
+        tuesdayBackupWaitlistId: registration.tuesday_backup_waitlist_id ?? null,
+        notifications: waitlistNotifications,
+      });
+    }
     {
       const { syncRegistrationEntryTeams } = await import('./leagueEntryService.js');
       await syncRegistrationEntryTeams({
@@ -2840,10 +2943,12 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
           successUrl: registrationCheckoutSuccessUrl(input.registrationId, order.orderToken, input.frontendBaseUrl),
           cancelUrl: `${checkoutFrontendBaseUrl(input.frontendBaseUrl)}/registration/cancel?registration_id=${input.registrationId}`,
         });
+        // Staff balance adjustment creates a hosted checkout link for email, not a member-initiated checkout.
+        // Keep awaiting_payment until payment succeeds so member-facing status says Payment due.
         await db
           .update(schema.registrationInvoices)
           .set({
-            status: 'checkout_started',
+            status: 'awaiting_payment',
             payment_order_id: order.id,
             stripe_checkout_session_id: checkout.providerOrderId,
             updated_at: sql`CURRENT_TIMESTAMP`,
@@ -2851,7 +2956,7 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
           .where(eq(schema.registrationInvoices.id, invoiceId));
         await db
           .update(schema.curlingRegistrations)
-          .set({ status: 'payment_started', updated_at: sql`CURRENT_TIMESTAMP` })
+          .set({ status: 'awaiting_payment', updated_at: sql`CURRENT_TIMESTAMP` })
           .where(eq(schema.curlingRegistrations.id, input.registrationId));
         paymentAdjustment = {
           ...paymentAdjustment,
@@ -3268,10 +3373,12 @@ export async function triggerDeferredRegistrationPayment(input: {
       successUrl: registrationCheckoutSuccessUrl(input.registrationId, order.orderToken, input.frontendBaseUrl),
       cancelUrl: `${checkoutFrontendBaseUrl(input.frontendBaseUrl)}/registration/cancel?registration_id=${input.registrationId}`,
     });
+    // Triggering deferred payment creates a hosted checkout link for email/dashboard Pay now,
+    // not a member-initiated checkout. Keep awaiting_payment so dashboard status says Payment due.
     await db
       .update(schema.registrationInvoices)
       .set({
-        status: 'checkout_started',
+        status: 'awaiting_payment',
         payment_order_id: order.id,
         stripe_checkout_session_id: checkout.providerOrderId,
         updated_at: sql`CURRENT_TIMESTAMP`,
@@ -3280,7 +3387,7 @@ export async function triggerDeferredRegistrationPayment(input: {
     await db
       .update(schema.curlingRegistrations)
       .set({
-        status: 'payment_started',
+        status: 'awaiting_payment',
         last_fee_preview_json: dbValue(jsonStorageValue(feePreview)),
         payment_decision_json: dbValue(jsonStorageValue(paymentDecision)),
         updated_at: sql`CURRENT_TIMESTAMP`,

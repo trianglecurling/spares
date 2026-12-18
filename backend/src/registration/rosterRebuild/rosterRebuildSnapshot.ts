@@ -63,6 +63,7 @@ export async function loadSessionLeagues(
       predecessorLeagueId: schema.leagues.predecessor_league_id,
       isPlayInBased: schema.leagues.is_play_in_based,
       isJuniorRecreational: schema.leagues.is_junior_recreational,
+      exemptFromReturnQuota: schema.leagues.exempt_from_return_quota,
       registrationFeeOverrideMinor: schema.leagues.registration_fee_override_minor,
     })
     .from(schema.leagues)
@@ -96,6 +97,7 @@ export async function loadSessionLeagues(
     predecessorName: row.predecessorLeagueId != null ? (predecessorNames.get(row.predecessorLeagueId) ?? null) : null,
     isPlayInBased: Number(row.isPlayInBased) === 1,
     isJuniorRecreational: Number(row.isJuniorRecreational) === 1,
+    exemptFromReturnQuota: Number(row.exemptFromReturnQuota) === 1,
     registrationFeeMinor: effectiveLeagueRegistrationFeeMinor(row.registrationFeeOverrideMinor, defaultLeagueFeeMinor),
     category: resolveLeagueCategoryFromName({
       name: row.name,
@@ -346,6 +348,7 @@ export async function loadRosterRebuildSnapshot(input: {
               id: schema.curlingLeagueSabbaticals.id,
               leagueId: schema.curlingLeagueSabbaticals.current_league_id,
               memberId: schema.curlingLeagueSabbaticals.member_id,
+              partnerMemberId: schema.curlingLeagueSabbaticals.partner_member_id,
               status: schema.curlingLeagueSabbaticals.status,
             })
             .from(schema.curlingLeagueSabbaticals)
@@ -358,7 +361,15 @@ export async function loadRosterRebuildSnapshot(input: {
         ).flatMap((row) =>
           row.leagueId == null
             ? []
-            : [{ id: row.id, leagueId: row.leagueId, memberId: row.memberId, status: row.status }],
+            : [
+                {
+                  id: row.id,
+                  leagueId: row.leagueId,
+                  memberId: row.memberId,
+                  partnerMemberId: row.partnerMemberId ?? null,
+                  status: row.status,
+                },
+              ],
         );
 
   const pendingOffers =

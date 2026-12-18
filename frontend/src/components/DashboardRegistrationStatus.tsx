@@ -1,6 +1,9 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { registrationWasPaymentDeferred } from './registration/registrationViewEditShared';
+import {
+  formatEstimatedTotalRange,
+  registrationAmountIsEstimated,
+} from './registration/registrationViewEditShared';
 import Button from './Button';
 import InlineStateMessage from './InlineStateMessage';
 import { useAuth } from '../contexts/AuthContext';
@@ -18,6 +21,8 @@ type RegistrationSummary = {
   paymentStatus: string;
   membershipOption: string;
   amountDueMinor: number | null;
+  amountPaidMinor?: number | null;
+  estimatedMaximumDueMinor?: number | null;
   paymentLink: string | null;
   viewSlot: number | null;
 };
@@ -40,7 +45,7 @@ function money(minor: number | null) {
 
 function statusLabel(value: string) {
   if (value === 'cancelled') return 'Canceled';
-  if (value === 'awaiting_payment') return 'Awaiting payment';
+  if (value === 'awaiting_payment') return 'Payment due';
   if (value === 'payment_started') return 'Payment started';
   if (value === 'checkout_started') return 'Checkout started';
   if (value === 'awaiting_placement') return 'Awaiting placement';
@@ -58,7 +63,7 @@ function membershipOptionLabel(value: string) {
 function amountLabel(registration: RegistrationSummary) {
   if (isRegistrationPaid(registration)) return 'Amount paid';
   if (
-    registrationWasPaymentDeferred({
+    registrationAmountIsEstimated({
       registrationStatus: registration.registrationStatus,
       paymentStatus: registration.paymentStatus,
     })
@@ -66,6 +71,30 @@ function amountLabel(registration: RegistrationSummary) {
     return 'Estimated amount due';
   }
   return 'Amount due';
+}
+
+function formatRegistrationAmount(registration: RegistrationSummary) {
+  if (isRegistrationPaid(registration)) {
+    const paidMinor =
+      registration.amountPaidMinor ?? (registration.amountDueMinor === 0 ? 0 : null);
+    return money(paidMinor);
+  }
+  if (registration.amountDueMinor == null) return 'Not available';
+  if (
+    registrationAmountIsEstimated({
+      registrationStatus: registration.registrationStatus,
+      paymentStatus: registration.paymentStatus,
+    }) &&
+    registration.estimatedMaximumDueMinor != null &&
+    registration.estimatedMaximumDueMinor > registration.amountDueMinor
+  ) {
+    return formatEstimatedTotalRange(
+      registration.amountDueMinor,
+      registration.estimatedMaximumDueMinor,
+      (minor) => money(minor),
+    );
+  }
+  return money(registration.amountDueMinor);
 }
 
 function isRegistrationPaid(registration: RegistrationSummary) {
@@ -207,7 +236,7 @@ export default function DashboardRegistrationStatus() {
                           {amountLabel(registration)}
                         </dt>
                         <dd className="font-medium text-gray-900 dark:text-gray-100">
-                          {money(registration.amountDueMinor)}
+                          {formatRegistrationAmount(registration)}
                         </dd>
                       </div>
                     </dl>

@@ -968,4 +968,40 @@ describe('registration business logic', () => {
       'spare_only_fee',
     ]);
   });
+
+  test('any registration including a Tuesday play-in league always defers payment, even when a guaranteed backup fills desiredLeagueCount', () => {
+    const tuesday = league({
+      id: 101,
+      name: 'Tuesday League',
+      leagueType: 'bring_your_own_team',
+      format: 'teams',
+      isPlayInBased: true,
+      allowsWaitlist: false,
+      registrationFeeMinor: 12000,
+    });
+    const backup = league({
+      id: 102,
+      name: 'Wednesday League',
+      predecessorLeagueId: 1002,
+      registrationFeeMinor: 12000,
+    });
+    const context = registrationContext({
+      leagues: { 101: tuesday, 102: backup },
+      participatedLeagueIds: [1002],
+      desiredLeagueCount: 1,
+      priorities: [
+        {
+          leagueId: 101,
+          priorityRank: 1,
+          teamRosterPlacements: [{ memberId: 20 }, { memberId: 21 }, { memberId: 22 }],
+        },
+        { leagueId: 102, priorityRank: 2 },
+      ],
+    });
+    const evaluated = evaluateRegistrationDraft(context);
+    expect(evaluated.feePreview.totalDueMinor).toBe(evaluated.feePreview.estimatedMaximumTotalDueMinor);
+    expect(evaluated.paymentDecision.outcome).toBe('deferred_payment');
+    expect(evaluated.paymentDecision.deferralReasons).toContain('play_in_placement_pending');
+    expect(evaluated.paymentDecision.createStripeCheckoutNow).toBe(false);
+  });
 });

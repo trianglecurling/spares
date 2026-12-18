@@ -341,6 +341,7 @@ async function loadAutomaticSabbaticals(input: {
     db
       .select({
         memberId: schema.curlingLeagueSabbaticals.member_id,
+        partnerMemberId: schema.curlingLeagueSabbaticals.partner_member_id,
         leagueId: schema.curlingLeagueSabbaticals.current_league_id,
         leagueName: schema.leagues.name,
       })
@@ -350,7 +351,10 @@ async function loadAutomaticSabbaticals(input: {
         and(
           eq(schema.curlingLeagueSabbaticals.status, 'active'),
           eq(schema.leagues.session_id, input.sessionId),
-          inArray(schema.curlingLeagueSabbaticals.member_id, memberIds),
+          or(
+            inArray(schema.curlingLeagueSabbaticals.member_id, memberIds),
+            inArray(schema.curlingLeagueSabbaticals.partner_member_id, memberIds),
+          ),
         ),
       ),
     db
@@ -373,6 +377,11 @@ async function loadAutomaticSabbaticals(input: {
     const list = sabbaticalsByMember.get(row.memberId) ?? [];
     list.push({ leagueId: row.leagueId, leagueName: row.leagueName });
     sabbaticalsByMember.set(row.memberId, list);
+    if (row.partnerMemberId != null) {
+      const partnerList = sabbaticalsByMember.get(row.partnerMemberId) ?? [];
+      partnerList.push({ leagueId: row.leagueId, leagueName: row.leagueName });
+      sabbaticalsByMember.set(row.partnerMemberId, partnerList);
+    }
   }
 
   for (const recipient of input.recipients) {

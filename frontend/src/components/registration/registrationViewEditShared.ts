@@ -36,6 +36,7 @@ export type LeagueCatalogItem = {
   temporarySabbaticalFillVacancyCount?: number;
   isPlayInBased?: boolean;
   isJuniorRecreational?: boolean;
+  exemptFromReturnQuota?: boolean;
   allowsSabbatical: boolean;
   discountEligible?: boolean;
 };
@@ -111,6 +112,18 @@ export type ContinuingSabbaticalSummary = {
   canExtend: boolean;
   extensionBlockedMessage: string | null;
   sabbaticalFeeMinor: number;
+  partnerMemberId?: number | null;
+  partnerName?: string | null;
+};
+
+export type TeamSabbaticalAlreadyRegisteredSummary = {
+  sabbaticalId: number;
+  leagueId: number;
+  leagueName: string;
+  partnerMemberId: number | null;
+  partnerName: string | null;
+  registeredByMemberId: number | null;
+  registeredByName: string | null;
 };
 
 export type RegistrationPlayInEntryTeamMember = {
@@ -146,6 +159,12 @@ export type RegistrationPlayInEntrySummary = {
     createdByName: string | null;
     members: RegistrationPlayInEntryTeamMember[];
   } | null;
+  /** Prior-session team roster used to pre-fill the first teammate to register. */
+  priorSessionTeam?: {
+    id: number;
+    name: string | null;
+    members: RegistrationPlayInEntryTeamMember[];
+  } | null;
   committedOtherMemberIds: number[];
   /** Active entry team roster for each member already committed to another team. */
   committedOtherMemberTeams?: RegistrationPlayInCommittedOtherMemberTeam[];
@@ -164,6 +183,15 @@ export type RegistrationByotDeclaredTeamSummary = {
     id: number;
     name: string | null;
     createdByName: string | null;
+    members: Array<{
+      memberId: number | null;
+      memberName: string | null;
+      pendingName: string | null;
+    }>;
+  } | null;
+  priorSessionTeam?: {
+    id: number;
+    name: string | null;
     members: Array<{
       memberId: number | null;
       memberName: string | null;
@@ -209,6 +237,101 @@ export function registrationWasPaymentDeferred(input: {
 }): boolean {
   if (input.paymentStatus === 'deferred') return true;
   return ['awaiting_placement', 'awaiting_staff_review', 'awaiting_payment'].includes(input.registrationStatus ?? '');
+}
+
+/** Whether a registration's displayed amount is still an estimate awaiting placement or staff review. */
+export function registrationAmountIsEstimated(input: {
+  registrationStatus?: string | null;
+  paymentStatus?: string | null;
+}): boolean {
+  if (
+    ['paid', 'confirmed', 'cancelled'].includes(input.registrationStatus ?? '') ||
+    ['paid', 'cancelled', 'refunded'].includes(input.paymentStatus ?? '')
+  ) {
+    return false;
+  }
+  return (
+    input.paymentStatus === 'deferred' ||
+    input.registrationStatus === 'awaiting_placement' ||
+    input.registrationStatus === 'awaiting_staff_review'
+  );
+}
+
+export type GuardianPrefillMember = {
+  id: number;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  phone: string | null;
+  dateOfBirth: string | null;
+  guardianFirstName?: string | null;
+  guardianLastName?: string | null;
+  guardianEmail?: string | null;
+  guardianPhone?: string | null;
+};
+
+/**
+ * Resolve initial Parent/guardian form fields for a minor's registration draft.
+ * Preference order:
+ * 1. Values already saved on this registration draft.
+ * 2. Stored guardian info on the curler's member profile (enriched with matching submitter fields if partial).
+ * 3. In self-service registration, the adult submitter when registering someone else.
+ */
+export function prefillGuardianFields(input: {
+  registration: {
+    guardian_first_name: string | null;
+    guardian_last_name: string | null;
+    guardian_email: string | null;
+    guardian_phone: string | null;
+  };
+  curler: GuardianPrefillMember | null;
+  submitter: GuardianPrefillMember | null;
+  isStaffCreate: boolean;
+  submitterIsMinor: boolean;
+}): { firstName: string; lastName: string; email: string; phone: string } {
+  const regFirst = input.registration.guardian_first_name?.trim() || '';
+  const regLast = input.registration.guardian_last_name?.trim() || '';
+  const regEmail = input.registration.guardian_email?.trim() || '';
+  const regPhone = input.registration.guardian_phone?.trim() || '';
+  if (regFirst || regLast || regEmail || regPhone) {
+    return { firstName: regFirst, lastName: regLast, email: regEmail, phone: regPhone };
+  }
+
+  const curlerFirst = input.curler?.guardianFirstName?.trim() || '';
+  const curlerLast = input.curler?.guardianLastName?.trim() || '';
+  const curlerEmail = input.curler?.guardianEmail?.trim() || '';
+  const curlerPhone = input.curler?.guardianPhone?.trim() || '';
+  const curlerHasGuardian = Boolean(curlerFirst || curlerLast || curlerEmail || curlerPhone);
+
+  const canUseSubmitter =
+    !input.isStaffCreate &&
+    !input.submitterIsMinor &&
+    input.submitter != null &&
+    input.submitter.id !== input.curler?.id;
+
+  if (curlerHasGuardian) {
+    const submitterMatchesGuardian =
+      canUseSubmitter &&
+      curlerEmail !== '' &&
+      (input.submitter?.email?.trim().toLowerCase() ?? '') === curlerEmail.toLowerCase();
+    return {
+      firstName: curlerFirst || (submitterMatchesGuardian ? input.submitter?.firstName?.trim() || '' : ''),
+      lastName: curlerLast || (submitterMatchesGuardian ? input.submitter?.lastName?.trim() || '' : ''),
+      email: curlerEmail,
+      phone: curlerPhone || (submitterMatchesGuardian ? input.submitter?.phone?.trim() || '' : ''),
+    };
+  }
+
+  if (canUseSubmitter && input.submitter) {
+    return {
+      firstName: input.submitter.firstName?.trim() || '',
+      lastName: input.submitter.lastName?.trim() || '',
+      email: input.submitter.email?.trim() || '',
+      phone: input.submitter.phone?.trim() || '',
+    };
+  }
+
+  return { firstName: '', lastName: '', email: '', phone: '' };
 }
 
 export function requiresImmediatePaymentConfirmation(
@@ -607,6 +730,43 @@ export async function submitStaffRegistrationEdits(
     totalDueMinor: response.data.totalDueMinor,
     paymentAdjustment: response.data.paymentAdjustment,
   };
+}
+
+export function formatReviewMembershipLabel(input: {
+  membershipOption: 'none' | 'regular' | 'social' | 'regular_spare_only' | 'junior_recreational' | null | undefined;
+  existingSeasonMembership?: 'regular' | 'social' | 'junior_recreational' | null;
+  hasLifetimeMembership?: boolean;
+  seasonName?: string | null;
+}): string {
+  const seasonPrefix = input.seasonName?.trim() ? `${input.seasonName.trim()} ` : '';
+  if (input.hasLifetimeMembership) {
+    return 'Lifetime member';
+  }
+  if (input.existingSeasonMembership === 'regular') {
+    return `Current ${seasonPrefix}member`;
+  }
+  if (input.existingSeasonMembership === 'social') {
+    if (input.membershipOption === 'regular' || input.membershipOption === 'regular_spare_only') {
+      return `Regular membership (upgrading from current ${seasonPrefix}social membership)`;
+    }
+    return `Social membership (current ${seasonPrefix}member)`;
+  }
+  if (input.existingSeasonMembership === 'junior_recreational') {
+    if (input.membershipOption === 'junior_recreational') {
+      return `Junior Recreational (current ${seasonPrefix}member)`;
+    }
+    if (input.membershipOption === 'regular' || input.membershipOption === 'regular_spare_only') {
+      return `Regular membership (current ${seasonPrefix}Junior Recreational member)`;
+    }
+    if (input.membershipOption === 'social') {
+      return `Social membership (current ${seasonPrefix}Junior Recreational member)`;
+    }
+    return `Current ${seasonPrefix}Junior Recreational member`;
+  }
+  if (input.membershipOption === 'social') return 'Social membership';
+  if (input.membershipOption === 'none') return 'None';
+  if (input.membershipOption === 'junior_recreational') return 'Junior Recreational';
+  return 'Regular membership';
 }
 
 export async function saveLeaguePriorities(registrationId: number, input: LeaguePrioritySavePayload) {

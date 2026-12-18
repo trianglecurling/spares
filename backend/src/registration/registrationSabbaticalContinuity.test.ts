@@ -4,6 +4,7 @@ import {
   isPriorityKeepOrLeaveLeague,
   listContinuingSabbaticalSummaries,
   listLeaguesRequiringPriorSessionDecision,
+  listTeamSabbaticalsAlreadyRegistered,
   validateContinuingSabbaticalDecisions,
 } from './registrationSabbaticalContinuity.js';
 import { league, priority, registrationContext, selection } from './registrationTestFixtures.js';
@@ -238,5 +239,55 @@ describe('registrationSabbaticalContinuity', () => {
         registrationContext({ ...base, selections: [], priorities: [priority({ leagueId: 100 })] }),
       ),
     ).toEqual([]);
+  });
+
+  test('hides continuing sabbatical decision when partner already extended the doubles team sabbatical for this session', () => {
+    const doubles = league({
+      id: 200,
+      name: 'Sunday Doubles',
+      predecessorLeagueId: 190,
+      leagueType: 'bring_your_own_team',
+      format: 'doubles',
+      allowsSabbatical: true,
+      lastDayOfPlay: '2027-03-15',
+    });
+    const context = registrationContext({
+      currentRegistrationId: 702,
+      registrationState: 'priority',
+      registrant: { memberId: 2, hasUserAccount: true, isReturningMember: true },
+      participatedLeagueIds: [],
+      existingSabbaticals: [
+        {
+          id: 44,
+          memberId: 1,
+          partnerMemberId: 2,
+          partnerName: 'John Smith',
+          registeredByName: 'John Smith',
+          sourceRegistrationId: 701,
+          originalLeagueId: 190,
+          currentLeagueId: 200,
+          firstSabbaticalLeagueId: 190,
+          firstSabbaticalStartDate: '2026-10-01',
+          status: 'active',
+        },
+      ],
+      leagues: { 200: doubles },
+      priorities: [],
+      selections: [],
+    });
+
+    expect(listTeamSabbaticalsAlreadyRegistered(context)).toEqual([
+      {
+        sabbaticalId: 44,
+        leagueId: 200,
+        leagueName: 'Sunday Doubles',
+        partnerMemberId: 1,
+        partnerName: 'John Smith',
+        registeredByMemberId: 1,
+        registeredByName: 'John Smith',
+      },
+    ]);
+    expect(listContinuingSabbaticalSummaries(context)).toEqual([]);
+    expect(validateContinuingSabbaticalDecisions(context)).toEqual([]);
   });
 });

@@ -2017,6 +2017,91 @@ describe('stage open-registration', () => {
     ]);
     expect(result.notes.some((note) => note.code === 'waitlist_not_exhausted')).toBe(false);
   });
+
+  test('places 2 regular returning leagues plus 1 quota-exempt returning league when desiredLeagueCount is 3', () => {
+    const junior = league({
+      id: 10,
+      name: 'Junior Competitive',
+      category: 'normal',
+      predecessorLeagueId: 110,
+      exemptFromReturnQuota: true,
+    });
+    const monday = league({ id: 1, name: 'Monday', category: 'normal', predecessorLeagueId: 101 });
+    const wednesday = league({ id: 2, name: 'Wednesday', category: 'normal', predecessorLeagueId: 102 });
+
+    const result = runRosterRebuildStage(
+      snapshot({
+        leagues: [junior, monday, wednesday],
+        members: membersMap(member({ memberId: 50, name: 'Junior Curler' })),
+        predecessorRosters: [
+          { leagueId: 110, memberId: 50 },
+          { leagueId: 101, memberId: 50 },
+          { leagueId: 102, memberId: 50 },
+        ],
+        registrations: [
+          registration({
+            id: 1,
+            memberId: 50,
+            desiredLeagueCount: 3,
+            priorities: [
+              { leagueId: 10, rank: 1, teammateMemberIds: [], teammateText: null },
+              { leagueId: 1, rank: 2, teammateMemberIds: [], teammateText: null },
+              { leagueId: 2, rank: 3, teammateMemberIds: [], teammateText: null },
+            ],
+          }),
+        ],
+      }),
+      'returning',
+    );
+
+    expect(result.placements.map((row) => ({ leagueId: row.leagueId, placementType: row.placementType }))).toEqual([
+      { leagueId: 10, placementType: 'guaranteed_return' },
+      { leagueId: 1, placementType: 'guaranteed_return' },
+      { leagueId: 2, placementType: 'guaranteed_return' },
+    ]);
+  });
+
+  test('allows a waitlist hold for a 2nd regular league when already rostered in 1 exempt and 1 regular league', () => {
+    const junior = league({
+      id: 10,
+      name: 'Junior Competitive',
+      category: 'normal',
+      exemptFromReturnQuota: true,
+    });
+    const monday = league({ id: 1, name: 'Monday', category: 'normal' });
+    const thursday = league({ id: 3, name: 'Thursday', category: 'normal', capacityValue: 1, waitlistId: 30 });
+
+    const result = runRosterRebuildStage(
+      snapshot({
+        leagues: [junior, monday, thursday],
+        members: membersMap(member({ memberId: 50, name: 'Junior Curler' })),
+        existingRosters: [
+          { leagueId: 10, memberId: 50, placementType: 'guaranteed_return', isTemporarySabbaticalFill: false, sourceRegistrationId: 1 },
+          { leagueId: 1, memberId: 50, placementType: 'guaranteed_return', isTemporarySabbaticalFill: false, sourceRegistrationId: 1 },
+        ],
+        registrations: [
+          registration({
+            id: 1,
+            memberId: 50,
+            desiredLeagueCount: 3,
+            priorities: [
+              { leagueId: 10, rank: 1, teammateMemberIds: [], teammateText: null },
+              { leagueId: 1, rank: 2, teammateMemberIds: [], teammateText: null },
+              { leagueId: 3, rank: 3, teammateMemberIds: [], teammateText: null },
+            ],
+          }),
+        ],
+        waitlistEntriesByWaitlistId: new Map([
+          [30, [waitlistEntry({ id: 1, waitlistId: 30, memberId: 50, position: 1 })]],
+        ]),
+      }),
+      'waitlists',
+    );
+
+    expect(result.placements).toEqual([
+      expect.objectContaining({ memberId: 50, leagueId: 3, placementType: 'waitlist' }),
+    ]);
+  });
 });
 
 describe('diffRosters', () => {

@@ -112,6 +112,7 @@ export interface League {
   allows_waitlist: number;
   is_play_in_based?: number;
   is_junior_recreational?: number;
+  exempt_from_return_quota?: number;
   allows_sabbatical: number;
   allows_drop_ins?: number;
   drop_in_fee_minor?: number | null;
@@ -119,6 +120,7 @@ export interface League {
   predecessor_league_id: number | null;
   successor_league_id: number | null;
   public_notes?: string | null;
+  additional_rules_url?: string | null;
   team_formation?: 'coordinator' | 'skips_draft';
   created_at: DbDate;
   updated_at: DbDate;

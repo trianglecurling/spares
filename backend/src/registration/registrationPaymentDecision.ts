@@ -20,13 +20,23 @@ export type RegistrationPaymentDecision = BusinessDecision<RegistrationPaymentOu
 };
 
 /**
- * Unresolved waitlists, incomplete rosters, play-in misses, and
- * subject-to-availability leftovers. Payment only waits on these when they can
- * still change the quoted total; fee-0 leftovers that leave floor equal to
- * ceiling do not defer checkout.
+ * Unresolved waitlists, incomplete rosters, play-in entries, and
+ * subject-to-availability leftovers. Payment waits on standard leftovers only
+ * when they can still change the quoted total, while any active play-in league
+ * entry always defers payment until placement settles.
  */
-function leagueDeferralReasons(context: RegistrationContext): RegistrationReasonCode[] {
-  return leaguePlacementDeferralReasons(evaluateLeaguePriorities(context));
+function leagueDeferralReasons(
+  context: RegistrationContext,
+  amountDueIsSettled: boolean,
+): RegistrationReasonCode[] {
+  const evaluation = evaluateLeaguePriorities(context);
+  if (amountDueIsSettled) {
+    const hasPlayInEntry = evaluation.entries.some(
+      (entry) => entry.isPlayInBased && entry.label !== 'superfluous',
+    );
+    return hasPlayInEntry ? ['play_in_placement_pending'] : [];
+  }
+  return leaguePlacementDeferralReasons(evaluation);
 }
 
 function assistanceDeferralReasons(context: RegistrationContext): RegistrationReasonCode[] {
@@ -59,7 +69,7 @@ export function decideRegistrationPayment(input: {
   const amountDueIsSettled = estimatedMaximumDueMinor <= totalDueMinor;
   const deferralReasons = Array.from(
     new Set([
-      ...(input.placementSettled || amountDueIsSettled ? [] : leagueDeferralReasons(input.context)),
+      ...(input.placementSettled ? [] : leagueDeferralReasons(input.context, amountDueIsSettled)),
       ...assistanceDeferralReasons(input.context),
       ...staffReviewReasons,
     ]),

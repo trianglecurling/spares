@@ -11434,6 +11434,9 @@
                       "isJuniorRecreational": {
                         "type": "boolean"
                       },
+                      "exemptFromReturnQuota": {
+                        "type": "boolean"
+                      },
                       "playInSpotCount": {
                         "type": "number"
                       },
@@ -11465,6 +11468,12 @@
                         ]
                       },
                       "publicNotes": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "additionalRulesUrl": {
                         "type": [
                           "null",
                           "string"
@@ -11542,6 +11551,7 @@
                       "waitlistId",
                       "isPlayInBased",
                       "isJuniorRecreational",
+                      "exemptFromReturnQuota",
                       "allowsSabbatical",
                       "allowsDropIns",
                       "dropInFeeMinor",
@@ -11549,6 +11559,7 @@
                       "predecessorLeagueId",
                       "successorLeagueId",
                       "publicNotes",
+                      "additionalRulesUrl",
                       "teamFormation",
                       "drawDurationMinutes",
                       "icePrepMinutes",
@@ -11859,6 +11870,9 @@
                     "isJuniorRecreational": {
                       "type": "boolean"
                     },
+                    "exemptFromReturnQuota": {
+                      "type": "boolean"
+                    },
                     "playInSpotCount": {
                       "type": "number"
                     },
@@ -11890,6 +11904,12 @@
                       ]
                     },
                     "publicNotes": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "additionalRulesUrl": {
                       "type": [
                         "null",
                         "string"
@@ -11967,6 +11987,7 @@
                     "waitlistId",
                     "isPlayInBased",
                     "isJuniorRecreational",
+                    "exemptFromReturnQuota",
                     "allowsSabbatical",
                     "allowsDropIns",
                     "dropInFeeMinor",
@@ -11974,6 +11995,7 @@
                     "predecessorLeagueId",
                     "successorLeagueId",
                     "publicNotes",
+                    "additionalRulesUrl",
                     "teamFormation",
                     "drawDurationMinutes",
                     "icePrepMinutes",
@@ -12201,6 +12223,9 @@
                           "isJuniorRecreational": {
                             "type": "boolean"
                           },
+                          "exemptFromReturnQuota": {
+                            "type": "boolean"
+                          },
                           "playInSpotCount": {
                             "type": "number"
                           },
@@ -12232,6 +12257,12 @@
                             ]
                           },
                           "publicNotes": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "additionalRulesUrl": {
                             "type": [
                               "null",
                               "string"
@@ -12309,6 +12340,7 @@
                           "waitlistId",
                           "isPlayInBased",
                           "isJuniorRecreational",
+                          "exemptFromReturnQuota",
                           "allowsSabbatical",
                           "allowsDropIns",
                           "dropInFeeMinor",
@@ -12316,6 +12348,7 @@
                           "predecessorLeagueId",
                           "successorLeagueId",
                           "publicNotes",
+                          "additionalRulesUrl",
                           "teamFormation",
                           "drawDurationMinutes",
                           "icePrepMinutes",
@@ -12450,6 +12483,9 @@
                   "isJuniorRecreational": {
                     "type": "boolean"
                   },
+                  "exemptFromReturnQuota": {
+                    "type": "boolean"
+                  },
                   "playInSpotCount": {
                     "type": "number"
                   },
@@ -12482,6 +12518,13 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "additionalRulesUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2048
                   },
                   "teamFormation": {
                     "type": "string",
@@ -12663,6 +12706,9 @@
                     "isJuniorRecreational": {
                       "type": "boolean"
                     },
+                    "exemptFromReturnQuota": {
+                      "type": "boolean"
+                    },
                     "playInSpotCount": {
                       "type": "number"
                     },
@@ -12694,6 +12740,12 @@
                       ]
                     },
                     "publicNotes": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "additionalRulesUrl": {
                       "type": [
                         "null",
                         "string"
@@ -12771,6 +12823,7 @@
                     "waitlistId",
                     "isPlayInBased",
                     "isJuniorRecreational",
+                    "exemptFromReturnQuota",
                     "allowsSabbatical",
                     "allowsDropIns",
                     "dropInFeeMinor",
@@ -12778,6 +12831,7 @@
                     "predecessorLeagueId",
                     "successorLeagueId",
                     "publicNotes",
+                    "additionalRulesUrl",
                     "teamFormation",
                     "drawDurationMinutes",
                     "icePrepMinutes",
@@ -13183,6 +13237,9 @@
                           "isJuniorRecreational": {
                             "type": "boolean"
                           },
+                          "exemptFromReturnQuota": {
+                            "type": "boolean"
+                          },
                           "playInSpotCount": {
                             "type": "number"
                           },
@@ -13214,6 +13271,12 @@
                             ]
                           },
                           "publicNotes": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "additionalRulesUrl": {
                             "type": [
                               "null",
                               "string"
@@ -13291,6 +13354,7 @@
                           "waitlistId",
                           "isPlayInBased",
                           "isJuniorRecreational",
+                          "exemptFromReturnQuota",
                           "allowsSabbatical",
                           "allowsDropIns",
                           "dropInFeeMinor",
@@ -13298,6 +13362,7 @@
                           "predecessorLeagueId",
                           "successorLeagueId",
                           "publicNotes",
+                          "additionalRulesUrl",
                           "teamFormation",
                           "drawDurationMinutes",
                           "icePrepMinutes",
@@ -15002,6 +15067,18 @@
                       "memberId": {
                         "type": "number"
                       },
+                      "partnerMemberId": {
+                        "type": [
+                          "null",
+                          "number"
+                        ]
+                      },
+                      "partnerName": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
                       "name": {
                         "type": "string"
                       },
@@ -15085,6 +15162,12 @@
                   "memberId": {
                     "type": "number"
                   },
+                  "partnerMemberId": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
                   "reason": {
                     "type": "string",
                     "minLength": 1
@@ -15125,6 +15208,12 @@
                     },
                     "memberId": {
                       "type": "number"
+                    },
+                    "partnerMemberId": {
+                      "type": [
+                        "null",
+                        "number"
+                      ]
                     }
                   },
                   "required": [
@@ -35354,6 +35443,28 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/waitlists/{waitlistId}/audit-events": {
+      "get": {
+        "tags": [
+          "waitlists"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "waitlistId",
+            "required": true
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response"

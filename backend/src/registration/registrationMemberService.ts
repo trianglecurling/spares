@@ -18,6 +18,7 @@ import {
   buildRegistrationContextForDraft,
   syncCurlingRegistrationPaymentConfirmationForOrder,
 } from './registrationMembershipPaymentService.js';
+import { calculateRegistrationFees } from './registrationFeeCalculator.js';
 import { evaluateLeaguePriorities } from './leaguePriorityEvaluation.js';
 import type { LeaguePriorityGuaranteeLabel } from './leaguePriorityRules.js';
 import { resolvePlacementLeagueForWaitlist } from './waitlistEntityService.js';
@@ -37,6 +38,7 @@ import {
 } from './waitlistTeamRoster.js';
 import { remainingDueMinor } from './registrationBillingMath.js';
 import { computeRegistrationNetPaidMinor } from './registrationBillingService.js';
+import { listCurlingRegistrationPaymentActivity } from '../domains/payments/queries/paymentSummaries.js';
 
 export class RegistrationMemberValidationError extends Error {
   constructor(public details: Record<string, string>) {
@@ -125,14 +127,20 @@ function hostedCheckoutUrl(metadata: unknown): string | null {
   return null;
 }
 
-function orderMetadataHasPayLater(metadata: unknown): boolean {
+export function orderMetadataWasNotStartedByRegistrant(metadata: unknown): boolean {
   const value = parseOrderMetadata(metadata);
-  return value?.payLater === true;
+  if (!value) return false;
+  return (
+    value.payLater === true ||
+    value.triggeredByStaffMemberId != null ||
+    value.adjustedByStaffMemberId != null
+  );
 }
 
 /**
- * Pay later used to advance to payment_started / checkout_started because a hosted
- * checkout link was created for email. Correct those to awaiting_payment while the order is still pending.
+ * Pay later and staff-triggered payment links used to advance to payment_started / checkout_started
+ * because a hosted checkout link was created for email. Correct those to awaiting_payment while
+ * the order is still pending so member views do not say "Payment started" before checkout begins.
  */
 async function repairPayLaterAwaitingPaymentStatuses(input: {
   registrationId: number;
@@ -145,7 +153,7 @@ async function repairPayLaterAwaitingPaymentStatuses(input: {
   const paymentStatus = input.invoiceStatus ?? (input.registrationStatus === 'confirmed' ? 'paid' : 'not_required');
   if (
     input.orderStatus !== 'pending' ||
-    !orderMetadataHasPayLater(input.orderMetadata) ||
+    !orderMetadataWasNotStartedByRegistrant(input.orderMetadata) ||
     (input.registrationStatus !== 'payment_started' && input.invoiceStatus !== 'checkout_started')
   ) {
     return { registrationStatus: input.registrationStatus, paymentStatus };
@@ -227,6 +235,65 @@ export function registrationDisplayedPaymentAmounts(input: {
   };
 }
 
+export function isDeferredRegistrationPaymentState(input: {
+  registrationStatus?: string | null;
+  paymentStatus?: string | null;
+}): boolean {
+  const registrationStatus = input.registrationStatus ?? '';
+  const paymentStatus = input.paymentStatus ?? '';
+  if (
+    registrationStatus === 'cancelled' ||
+    registrationStatus === 'confirmed' ||
+    registrationStatus === 'paid' ||
+    paymentStatus === 'paid' ||
+    paymentStatus === 'cancelled' ||
+    paymentStatus === 'refunded'
+  ) {
+    return false;
+  }
+  return (
+    paymentStatus === 'deferred' ||
+    registrationStatus === 'awaiting_placement' ||
+    registrationStatus === 'awaiting_staff_review'
+  );
+}
+
+/**
+ * Upper bound of the deferred estimated total range (matching the Review and pay
+ * screen's `estimatedMaximumTotalDueMinor`), adjusted for any already-paid amount.
+ * Returns null when the registration is not in a deferred payment state.
+ */
+export function registrationEstimatedMaximumDueMinor(input: {
+  registrationStatus?: string | null;
+  paymentStatus?: string | null;
+  amountDueMinor: number | null;
+  feePreviewEstimatedMaximumTotalDueMinor?: number | null;
+  paidMinor?: number | null;
+}): number | null {
+  if (!isDeferredRegistrationPaymentState(input)) return null;
+  if (input.feePreviewEstimatedMaximumTotalDueMinor == null) return input.amountDueMinor;
+  const paidMinor = Math.max(0, Math.round(input.paidMinor ?? 0));
+  const remainingCeiling = remainingDueMinor(input.feePreviewEstimatedMaximumTotalDueMinor, paidMinor);
+  if (input.amountDueMinor == null) return remainingCeiling;
+  return Math.max(input.amountDueMinor, remainingCeiling);
+}
+
+const RECEIPT_PAYMENT_ORDER_STATUSES = new Set(['succeeded', 'partially_refunded', 'refunded']);
+
+async function resolvePaidReceiptOrderToken(
+  registrationId: number,
+  order: { status: string; order_token: string | null } | null | undefined,
+): Promise<string | null> {
+  if (order?.order_token && RECEIPT_PAYMENT_ORDER_STATUSES.has(order.status)) {
+    return order.order_token;
+  }
+  const activity = await listCurlingRegistrationPaymentActivity(registrationId);
+  const paidEntry = activity.find(
+    (item) => item.kind === 'payment' && item.orderToken && RECEIPT_PAYMENT_ORDER_STATUSES.has(item.status),
+  );
+  return paidEntry?.orderToken ?? null;
+}
+
 async function resolveMemberFacingPaymentLink(input: {
   registrationStatus: string;
   paymentLink: string | null;
@@ -243,6 +310,16 @@ async function resolveMemberFacingPaymentLink(input: {
     return null;
   }
   return input.paymentLink;
+}
+
+async function loadDeferredEstimatedMaximumTotalDueMinor(registrationId: number): Promise<number | null> {
+  try {
+    const context = await buildRegistrationContextForDraft(registrationId);
+    const feePreview = calculateRegistrationFees(context);
+    return feePreview.estimatedMaximumTotalDueMinor;
+  } catch {
+    return null;
+  }
 }
 
 async function loadLatestRegistrationPaymentSnapshot(registrationId: number, registrationStatus: string) {
@@ -280,17 +357,46 @@ async function loadLatestRegistrationPaymentSnapshot(registrationId: number, reg
     orderStatus: order?.status ?? null,
     orderMetadata: order?.metadata,
   });
+  const paidMinor = await computeRegistrationNetPaidMinor(registrationId);
+  const displayedPayment = registrationDisplayedPaymentAmounts({
+    invoiceStatus: repaired.paymentStatus === 'not_required' ? null : repaired.paymentStatus,
+    invoiceTotalMinor: invoice?.total_minor,
+    registrationStatus: repaired.registrationStatus,
+    paidMinor,
+  });
+  const amountDueMinor = displayedPayment.amountDueMinor;
+  const amountPaidMinor = displayedPayment.amountPaidMinor;
+  const paymentStatus =
+    (amountDueMinor ?? 0) <= 0 && paidMinor > 0 ? 'paid' : repaired.paymentStatus;
+  let estimatedMaximumDueMinor: number | null = null;
+  if (
+    isDeferredRegistrationPaymentState({
+      registrationStatus: repaired.registrationStatus,
+      paymentStatus,
+    })
+  ) {
+    const feePreviewEstimatedMaximumTotalDueMinor =
+      await loadDeferredEstimatedMaximumTotalDueMinor(registrationId);
+    estimatedMaximumDueMinor = registrationEstimatedMaximumDueMinor({
+      registrationStatus: repaired.registrationStatus,
+      paymentStatus,
+      amountDueMinor,
+      feePreviewEstimatedMaximumTotalDueMinor,
+      paidMinor,
+    });
+  }
   return {
     registrationStatus: repaired.registrationStatus,
-    paymentStatus: repaired.paymentStatus,
-    amountDueMinor: registrationAmountDueMinor({
-      invoiceStatus: repaired.paymentStatus === 'not_required' ? null : repaired.paymentStatus,
-      invoiceTotalMinor: invoice?.total_minor,
-      registrationStatus: repaired.registrationStatus,
-    }),
+    paymentStatus,
+    amountDueMinor,
+    amountPaidMinor,
+    estimatedMaximumDueMinor,
     paymentLink: await resolveMemberFacingPaymentLink({
       registrationStatus: repaired.registrationStatus,
-      paymentLink: order?.status === 'pending' ? hostedCheckoutUrl(order.metadata) : null,
+      paymentLink:
+        (amountDueMinor ?? 0) > 0 && order?.status === 'pending'
+          ? hostedCheckoutUrl(order.metadata)
+          : null,
     }),
   };
 }
@@ -399,6 +505,8 @@ export async function getMemberDashboardRegistrationStatus(actor: Member) {
       paymentStatus: payment.paymentStatus,
       membershipOption: row.membershipOption,
       amountDueMinor: payment.amountDueMinor,
+      amountPaidMinor: payment.amountPaidMinor,
+      estimatedMaximumDueMinor: payment.estimatedMaximumDueMinor,
       paymentLink: payment.paymentLink,
       submittedAt: row.submittedAt,
       updatedAt: row.updatedAt,
@@ -487,6 +595,8 @@ export async function listMemberRegistrationSummaries(actor: Member, seasonId?: 
       paymentStatus: payment.paymentStatus,
       membershipOption: row.membershipOption,
       amountDueMinor: payment.amountDueMinor,
+      amountPaidMinor: payment.amountPaidMinor,
+      estimatedMaximumDueMinor: payment.estimatedMaximumDueMinor,
       paymentLink: payment.paymentLink,
       submittedAt: row.submittedAt,
       updatedAt: row.updatedAt,
@@ -720,11 +830,22 @@ export async function getMemberRegistrationDetail(registrationId: number, actor:
   const order = invoice?.payment_order_id
     ? (await db.select().from(schema.paymentOrders).where(eq(schema.paymentOrders.id, invoice.payment_order_id)).limit(1))[0]
     : null;
+  const repaired = await repairPayLaterAwaitingPaymentStatuses({
+    registrationId,
+    registrationStatus: registration.status,
+    invoiceId: invoice?.id ?? null,
+    invoiceStatus: invoice?.status ?? null,
+    orderStatus: order?.status ?? null,
+    orderMetadata: order?.metadata,
+  });
+  const effectiveRegistrationStatus = repaired.registrationStatus;
+  const effectiveInvoiceStatus =
+    repaired.paymentStatus === 'not_required' ? invoice?.status : repaired.paymentStatus;
   const paidMinor = await computeRegistrationNetPaidMinor(registrationId);
   const displayedPayment = registrationDisplayedPaymentAmounts({
-    invoiceStatus: invoice?.status,
+    invoiceStatus: effectiveInvoiceStatus,
     invoiceTotalMinor: invoice?.total_minor,
-    registrationStatus: registration.status,
+    registrationStatus: effectiveRegistrationStatus,
     paidMinor,
   });
   const remainingDue =
@@ -747,17 +868,40 @@ export async function getMemberRegistrationDetail(registrationId: number, actor:
     }
   }
   let byotEntry: Record<number, ByotDeclaredTeamSummary> = {};
+  let draftContext: Awaited<ReturnType<typeof buildRegistrationContextForDraft>> | null = null;
   try {
     const { buildByotDeclaredTeamSummaries } = await import('./byotDeclaredTeamService.js');
-    const context = await buildRegistrationContextForDraft(registrationId);
+    draftContext = await buildRegistrationContextForDraft(registrationId);
     byotEntry = await buildByotDeclaredTeamSummaries({
       memberId: registration.curler_member_id,
       registrationId,
-      leagues: context.leagues,
+      leagues: draftContext.leagues,
     });
   } catch {
     // Catalog leagues that cannot be loaded omit BYOT declared-team summaries.
   }
+  const paymentStatus =
+    remainingDue <= 0 && paidMinor > 0
+      ? 'paid'
+      : effectiveInvoiceStatus ?? (effectiveRegistrationStatus === 'confirmed' ? 'paid' : 'not_required');
+  const estimatedMaximumDueMinor = registrationEstimatedMaximumDueMinor({
+    registrationStatus: effectiveRegistrationStatus,
+    paymentStatus,
+    amountDueMinor: displayedPayment.amountDueMinor,
+    feePreviewEstimatedMaximumTotalDueMinor:
+      draftContext &&
+      isDeferredRegistrationPaymentState({
+        registrationStatus: effectiveRegistrationStatus,
+        paymentStatus,
+      })
+        ? calculateRegistrationFees(draftContext).estimatedMaximumTotalDueMinor
+        : null,
+    paidMinor,
+  });
+  const receiptOrderToken =
+    paidMinor > 0 || paymentStatus === 'paid'
+      ? await resolvePaidReceiptOrderToken(registrationId, order)
+      : null;
   return {
     registration: {
       id: registration.id,
@@ -765,7 +909,7 @@ export async function getMemberRegistrationDetail(registrationId: number, actor:
       curlerName: memberName(curler),
       seasonName: season?.name ?? null,
       sessionName: session?.name ?? null,
-      registrationStatus: registration.status,
+      registrationStatus: effectiveRegistrationStatus,
       membershipOption: registration.membership_option,
       submittedAt: registration.submitted_at,
       updatedAt: registration.updated_at,
@@ -814,12 +958,11 @@ export async function getMemberRegistrationDetail(registrationId: number, actor:
     byotEntry,
     waitlists: waitlistDetails,
     payment: {
-      status:
-        remainingDue <= 0 && paidMinor > 0
-          ? 'paid'
-          : invoice?.status ?? (registration.status === 'confirmed' ? 'paid' : 'not_required'),
+      status: paymentStatus,
       amountDueMinor: displayedPayment.amountDueMinor,
+      estimatedMaximumDueMinor,
       amountPaidMinor: displayedPayment.amountPaidMinor,
+      receiptOrderToken,
       paymentLink:
         remainingDue > 0
           ? await resolveMemberFacingPaymentLink({

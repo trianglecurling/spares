@@ -112,6 +112,7 @@ function mapLeagueRowToConfig(
     waitlist_id: number | null;
     is_play_in_based?: number;
     is_junior_recreational?: number;
+    exempt_from_return_quota?: number;
     allows_sabbatical: number;
     predecessor_league_id: number | null;
     successor_league_id: number | null;
@@ -143,6 +144,7 @@ function mapLeagueRowToConfig(
     waitlistId: row.waitlist_id,
     isPlayInBased: row.is_play_in_based === 1,
     isJuniorRecreational: row.is_junior_recreational === 1,
+    exemptFromReturnQuota: row.exempt_from_return_quota === 1,
     allowsSabbatical: row.allows_sabbatical === 1,
     predecessorLeagueId: row.predecessor_league_id,
     successorLeagueId: row.successor_league_id,

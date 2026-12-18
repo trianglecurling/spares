@@ -148,6 +148,7 @@ export const curlingRegistrationExtendedDDL = `
   CREATE TABLE IF NOT EXISTS curling_league_sabbaticals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE RESTRICT,
+    partner_member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
     lineage_key TEXT,
     original_league_id INTEGER NOT NULL REFERENCES leagues(id) ON DELETE RESTRICT,
     current_league_id INTEGER NOT NULL REFERENCES leagues(id) ON DELETE RESTRICT,
@@ -850,6 +851,7 @@ const leagueBootstrapColumnsSQLite: { name: string; ddl: string }[] = [
   { name: 'waitlist_id', ddl: 'waitlist_id INTEGER REFERENCES league_waitlists(id) ON DELETE SET NULL' },
   { name: 'is_play_in_based', ddl: 'is_play_in_based INTEGER NOT NULL DEFAULT 0' },
   { name: 'is_junior_recreational', ddl: 'is_junior_recreational INTEGER NOT NULL DEFAULT 0' },
+  { name: 'exempt_from_return_quota', ddl: 'exempt_from_return_quota INTEGER NOT NULL DEFAULT 0' },
   { name: 'play_in_spot_count', ddl: 'play_in_spot_count INTEGER NOT NULL DEFAULT 2' },
   { name: 'allows_sabbatical', ddl: 'allows_sabbatical INTEGER NOT NULL DEFAULT 1' },
   { name: 'allows_drop_ins', ddl: 'allows_drop_ins INTEGER NOT NULL DEFAULT 0' },
@@ -857,6 +859,7 @@ const leagueBootstrapColumnsSQLite: { name: string; ddl: string }[] = [
   { name: 'predecessor_league_id', ddl: 'predecessor_league_id INTEGER REFERENCES leagues(id) ON DELETE SET NULL' },
   { name: 'successor_league_id', ddl: 'successor_league_id INTEGER REFERENCES leagues(id) ON DELETE SET NULL' },
   { name: 'public_notes', ddl: 'public_notes TEXT' },
+  { name: 'additional_rules_url', ddl: 'additional_rules_url TEXT' },
   {
     name: 'team_formation',
     ddl: "team_formation TEXT NOT NULL DEFAULT 'coordinator' CHECK(team_formation IN ('coordinator','skips_draft'))",
@@ -881,6 +884,7 @@ const registrationMembershipPaymentColumnsSQLite: { name: string; ddl: string }[
   { name: 'submitted_at', ddl: 'submitted_at DATETIME' },
   { name: 'desired_league_count', ddl: 'desired_league_count INTEGER' },
   { name: 'basic_ice_fallback_interest', ddl: 'basic_ice_fallback_interest INTEGER CHECK(basic_ice_fallback_interest IN (0, 1))' },
+  { name: 'tuesday_backup_waitlist_id', ddl: 'tuesday_backup_waitlist_id INTEGER REFERENCES league_waitlists(id) ON DELETE SET NULL' },
   { name: 'membership_committee_comments', ddl: 'membership_committee_comments TEXT' },
   { name: 'name_tag_replacement_quantity', ddl: 'name_tag_replacement_quantity INTEGER' },
   { name: 'usa_curling_membership_opt_in', ddl: 'usa_curling_membership_opt_in INTEGER CHECK(usa_curling_membership_opt_in IN (0, 1))' },
@@ -1016,6 +1020,23 @@ async function sqliteEnsureWaitlistEntryColumns(
   await execSQL(db, 'CREATE INDEX IF NOT EXISTS idx_waitlist_entries_priority_rank ON waitlist_entries(priority_rank)');
 }
 
+async function sqliteEnsureLeagueSabbaticalColumns(
+  db: DatabaseAdapter,
+  execSQL: (d: DatabaseAdapter, s: string) => Promise<void>
+): Promise<void> {
+  await ensureSQLiteColumn(
+    db,
+    'curling_league_sabbaticals',
+    'partner_member_id',
+    'partner_member_id INTEGER REFERENCES members(id) ON DELETE SET NULL',
+    execSQL,
+  );
+  await execSQL(
+    db,
+    'CREATE INDEX IF NOT EXISTS idx_curling_league_sabbaticals_partner_member_id ON curling_league_sabbaticals(partner_member_id)',
+  );
+}
+
 const leagueBootstrapColumnsPg: string[] = [
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS session_id INTEGER REFERENCES curling_sessions(id) ON DELETE SET NULL',
   "ALTER TABLE leagues ADD COLUMN IF NOT EXISTS league_type TEXT NOT NULL DEFAULT 'standard'",
@@ -1034,6 +1055,7 @@ const leagueBootstrapColumnsPg: string[] = [
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS waitlist_id INTEGER REFERENCES league_waitlists(id) ON DELETE SET NULL',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS is_play_in_based INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS is_junior_recreational INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS exempt_from_return_quota INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS play_in_spot_count INTEGER NOT NULL DEFAULT 2',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS allows_sabbatical INTEGER NOT NULL DEFAULT 1',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS allows_drop_ins INTEGER NOT NULL DEFAULT 0',
@@ -1041,6 +1063,7 @@ const leagueBootstrapColumnsPg: string[] = [
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS predecessor_league_id INTEGER REFERENCES leagues(id) ON DELETE SET NULL',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS successor_league_id INTEGER REFERENCES leagues(id) ON DELETE SET NULL',
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS public_notes TEXT',
+  'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS additional_rules_url TEXT',
   "ALTER TABLE leagues ADD COLUMN IF NOT EXISTS team_formation TEXT NOT NULL DEFAULT 'coordinator'",
   'ALTER TABLE leagues ADD COLUMN IF NOT EXISTS draw_duration_minutes INTEGER NOT NULL DEFAULT 120',
 ];
@@ -1059,6 +1082,7 @@ const registrationMembershipPaymentColumnsPg: string[] = [
   'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS submitted_at TIMESTAMP',
   'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS desired_league_count INTEGER',
   'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS basic_ice_fallback_interest INTEGER CHECK(basic_ice_fallback_interest IN (0, 1))',
+  'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS tuesday_backup_waitlist_id INTEGER REFERENCES league_waitlists(id) ON DELETE SET NULL',
   'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS membership_committee_comments TEXT',
   'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS name_tag_replacement_quantity INTEGER',
   'ALTER TABLE curling_registrations ADD COLUMN IF NOT EXISTS usa_curling_membership_opt_in INTEGER',
@@ -1219,6 +1243,14 @@ export async function ensureCurlingRegistrationBootstrap(
     await ensureRegistrationInvoicePostgres(db, execSQL);
     await ensureWaitlistOfferPostgres(db, execSQL);
     await ensureWaitlistEntryPostgres(db, execSQL);
+    await execSQL(
+      db,
+      'ALTER TABLE curling_league_sabbaticals ADD COLUMN IF NOT EXISTS partner_member_id INTEGER REFERENCES members(id) ON DELETE SET NULL',
+    );
+    await execSQL(
+      db,
+      'CREATE INDEX IF NOT EXISTS idx_curling_league_sabbaticals_partner_member_id ON curling_league_sabbaticals(partner_member_id)',
+    );
     for (const ddl of registrationSelectionColumnsPg) {
       await execSQL(db, ddl);
     }
@@ -1230,6 +1262,7 @@ export async function ensureCurlingRegistrationBootstrap(
     await sqliteEnsureRegistrationInvoiceColumns(db, execSQL);
     await sqliteEnsureWaitlistOfferColumns(db, execSQL);
     await sqliteEnsureWaitlistEntryColumns(db, execSQL);
+    await sqliteEnsureLeagueSabbaticalColumns(db, execSQL);
     await sqliteEnsureRegistrationSelectionColumns(db, execSQL);
     await sqliteEnsureLeaguesRegistrationColumns(db, execSQL);
     await ensureLeagueWaitlistSchema(db, execSQL);
@@ -1282,6 +1315,20 @@ export function ensureCurlingRegistrationBootstrapSync(
     }
   }
   execSQLSync(db, 'CREATE INDEX IF NOT EXISTS idx_waitlist_entries_priority_rank ON waitlist_entries(priority_rank)');
+
+  const sabbaticalStmt = db.prepare<{ name?: string | null }>(`PRAGMA table_info(curling_league_sabbaticals)`);
+  const sabbaticalCols = sabbaticalStmt.all() as { name?: string | null }[];
+  const sabbaticalNames = new Set(sabbaticalCols.map((c) => String(c.name)));
+  if (!sabbaticalNames.has('partner_member_id')) {
+    execSQLSync(
+      db,
+      'ALTER TABLE curling_league_sabbaticals ADD COLUMN partner_member_id INTEGER REFERENCES members(id) ON DELETE SET NULL',
+    );
+  }
+  execSQLSync(
+    db,
+    'CREATE INDEX IF NOT EXISTS idx_curling_league_sabbaticals_partner_member_id ON curling_league_sabbaticals(partner_member_id)',
+  );
 
   const leagueStmt = db.prepare<{ name?: string | null }>(`PRAGMA table_info(leagues)`);
   const leagueCols = leagueStmt.all() as { name?: string | null }[];

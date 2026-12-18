@@ -457,6 +457,8 @@ export const leaguesSqlite = sqliteTable('leagues', {
   is_play_in_based: integer('is_play_in_based').default(0).notNull(),
   /** When set, Junior Recreational membership places registrants on this league's roster. */
   is_junior_recreational: integer('is_junior_recreational').default(0).notNull(),
+  /** When set, returning members can receive a guaranteed return without counting toward the 2-league return quota. */
+  exempt_from_return_quota: integer('exempt_from_return_quota').default(0).notNull(),
   /** Number of roster spots decided by playdowns for play-in based leagues (auto-entry spots = capacity_value - play_in_spot_count). */
   play_in_spot_count: integer('play_in_spot_count').default(2).notNull(),
   allows_sabbatical: integer('allows_sabbatical').default(1).notNull(),
@@ -467,6 +469,8 @@ export const leaguesSqlite = sqliteTable('leagues', {
   predecessor_league_id: integer('predecessor_league_id'),
   successor_league_id: integer('successor_league_id'),
   public_notes: text('public_notes'),
+  /** Optional URL shown as an Additional rules link on the public leagues page. */
+  additional_rules_url: text('additional_rules_url'),
   team_formation: text('team_formation').notNull().default('coordinator').$type<'coordinator' | 'skips_draft'>(),
   created_at: text('created_at').default(sql`datetime('now')`).notNull(),
   updated_at: text('updated_at').default(sql`datetime('now')`).notNull(),
@@ -539,6 +543,7 @@ export const curlingRegistrationsSqlite = sqliteTable('curling_registrations', {
   payment_decision_json: text('payment_decision_json'),
   desired_league_count: integer('desired_league_count'),
   basic_ice_fallback_interest: integer('basic_ice_fallback_interest'),
+  tuesday_backup_waitlist_id: integer('tuesday_backup_waitlist_id'),
   membership_committee_comments: text('membership_committee_comments'),
   name_tag_replacement_quantity: integer('name_tag_replacement_quantity'),
   usa_curling_membership_opt_in: integer('usa_curling_membership_opt_in'),
@@ -589,6 +594,7 @@ export const curlingLeagueSabbaticalsSqlite = sqliteTable('curling_league_sabbat
   member_id: integer('member_id')
     .notNull()
     .references(() => membersSqlite.id, { onDelete: 'restrict' }),
+  partner_member_id: integer('partner_member_id').references(() => membersSqlite.id, { onDelete: 'set null' }),
   lineage_key: text('lineage_key'),
   original_league_id: integer('original_league_id')
     .notNull()
@@ -612,6 +618,7 @@ export const curlingLeagueSabbaticalsSqlite = sqliteTable('curling_league_sabbat
   updated_at: text('updated_at').default(sql`datetime('now')`).notNull(),
 }, (table) => ({
   memberIdx: index('idx_curling_league_sabbaticals_member_id').on(table.member_id),
+  partnerMemberIdx: index('idx_curling_league_sabbaticals_partner_member_id').on(table.partner_member_id),
   leagueIdx: index('idx_curling_league_sabbaticals_current_league_id').on(table.current_league_id),
   statusIdx: index('idx_curling_league_sabbaticals_status').on(table.status),
   firstStartIdx: index('idx_curling_league_sabbaticals_first_start').on(table.first_sabbatical_start_date),
@@ -3113,6 +3120,8 @@ export const leaguesPg = pgTable('leagues', {
   is_play_in_based: integerPg('is_play_in_based').default(0).notNull(),
   /** When set, Junior Recreational membership places registrants on this league's roster. */
   is_junior_recreational: integerPg('is_junior_recreational').default(0).notNull(),
+  /** When set, returning members can receive a guaranteed return without counting toward the 2-league return quota. */
+  exempt_from_return_quota: integerPg('exempt_from_return_quota').default(0).notNull(),
   /** Number of roster spots decided by playdowns for play-in based leagues (auto-entry spots = capacity_value - play_in_spot_count). */
   play_in_spot_count: integerPg('play_in_spot_count').default(2).notNull(),
   allows_sabbatical: integerPg('allows_sabbatical').default(1).notNull(),
@@ -3123,6 +3132,8 @@ export const leaguesPg = pgTable('leagues', {
   predecessor_league_id: integerPg('predecessor_league_id'),
   successor_league_id: integerPg('successor_league_id'),
   public_notes: textPg('public_notes'),
+  /** Optional URL shown as an Additional rules link on the public leagues page. */
+  additional_rules_url: textPg('additional_rules_url'),
   team_formation: textPg('team_formation').notNull().default('coordinator').$type<'coordinator' | 'skips_draft'>(),
   created_at: timestamp('created_at', { withTimezone: false }).defaultNow().notNull(),
   updated_at: timestamp('updated_at', { withTimezone: false }).defaultNow().notNull(),
@@ -3193,6 +3204,7 @@ export const curlingRegistrationsPg = pgTable('curling_registrations', {
   payment_decision_json: jsonb('payment_decision_json'),
   desired_league_count: integerPg('desired_league_count'),
   basic_ice_fallback_interest: integerPg('basic_ice_fallback_interest'),
+  tuesday_backup_waitlist_id: integerPg('tuesday_backup_waitlist_id'),
   membership_committee_comments: textPg('membership_committee_comments'),
   name_tag_replacement_quantity: integerPg('name_tag_replacement_quantity'),
   usa_curling_membership_opt_in: integerPg('usa_curling_membership_opt_in'),
@@ -3243,6 +3255,7 @@ export const curlingLeagueSabbaticalsPg = pgTable('curling_league_sabbaticals', 
   member_id: integerPg('member_id')
     .notNull()
     .references(() => membersPg.id, { onDelete: 'restrict' }),
+  partner_member_id: integerPg('partner_member_id').references(() => membersPg.id, { onDelete: 'set null' }),
   lineage_key: textPg('lineage_key'),
   original_league_id: integerPg('original_league_id')
     .notNull()
@@ -3266,6 +3279,7 @@ export const curlingLeagueSabbaticalsPg = pgTable('curling_league_sabbaticals', 
   updated_at: timestamp('updated_at', { withTimezone: false }).defaultNow().notNull(),
 }, (table) => ({
   memberIdx: indexPg('idx_curling_league_sabbaticals_member_id').on(table.member_id),
+  partnerMemberIdx: indexPg('idx_curling_league_sabbaticals_partner_member_id').on(table.partner_member_id),
   leagueIdx: indexPg('idx_curling_league_sabbaticals_current_league_id').on(table.current_league_id),
   statusIdx: indexPg('idx_curling_league_sabbaticals_status').on(table.status),
   firstStartIdx: indexPg('idx_curling_league_sabbaticals_first_start').on(table.first_sabbatical_start_date),

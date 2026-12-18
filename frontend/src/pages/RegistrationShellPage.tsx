@@ -24,15 +24,14 @@ import RegistrationNameTagStep from '../components/registration/RegistrationName
 import RegistrationParentAssociationFields from '../components/registration/RegistrationParentAssociationFields';
 import LeaguePriorityIntroStep from '../components/registration/LeaguePriorityIntroStep';
 import LeaguePriorityStep from '../components/registration/LeaguePriorityStep';
+import { GuaranteeChip } from '../components/registration/GuaranteeChip';
 import {
   byotGuaranteedReturnFootnoteId,
   byotGuaranteedReturnFootnotes,
   evaluatePriorityList,
-  guaranteeChipLabel,
   isByotGuaranteedReturnCaveat,
   omitLeaveBehindDecisionsForListedLeagues,
   pendingRosterNames,
-  shouldShowGuaranteeChip,
   type LeaguePriorityInput,
   type LeaguePrioritySavePayload,
   type RegistrationLeagueCatalogPayload as RegistrationLeagueCatalogPayloadBase,
@@ -42,6 +41,8 @@ import {
   formatCurrency,
   formatEstimatedTotalRange,
   formatRegistrationDisplayDate,
+  formatReviewMembershipLabel,
+  prefillGuardianFields,
   shouldShowLeaguePriorityIntro,
   submitRegistrationEdits,
   type LeagueEligibilityInput,
@@ -154,6 +155,10 @@ type MemberSummary = {
   usaCurlingCompetitionGender: string | null;
   nameTagName: string | null;
   nameTagIncludePronouns: boolean | null;
+  guardianFirstName?: string | null;
+  guardianLastName?: string | null;
+  guardianEmail?: string | null;
+  guardianPhone?: string | null;
 };
 
 type RegistrationShellPayload = {
@@ -1377,6 +1382,9 @@ export default function RegistrationShellPage() {
 
   const membershipOptions = useMemo(() => {
     const fees = windowState?.membershipFees;
+    const winterOnlySlot = windowState?.availableDiscounts?.winterOnly;
+    const winterOnlyDiscountApplied =
+      winterOnlyDiscountApplies && winterOnlySlot != null && winterOnlySlot.value > 0;
     const regularMinor =
       fees?.regularMinor == null
         ? undefined
@@ -1392,7 +1400,9 @@ export default function RegistrationShellPage() {
     const socialMinor = holdsSocialMembership ? 0 : fees?.socialMinor;
     const regularDescription = holdsSocialMembership
       ? 'Purchase a regular membership to curl, spare, practice, or register for leagues. The full price applies, with no credit for your social membership and no discounts.'
-      : 'Choose this if the curler plans to curl, spare, practice, or register for leagues.';
+      : winterOnlyDiscountApplied
+        ? `Choose this if the curler plans to curl, spare, practice, or register for leagues. Includes the winter-only discount (${formatRegistrationDiscountOffPhrase(winterOnlySlot)}).`
+        : 'Choose this if the curler plans to curl, spare, practice, or register for leagues.';
     const socialLabel = holdsSocialMembership ? 'Keep social membership' : 'Social membership';
     const socialDescription = holdsSocialMembership
       ? 'Keep the social membership you already have for this season. There is no additional fee.'
@@ -1481,16 +1491,19 @@ export default function RegistrationShellPage() {
     if (data.curler) {
       setDemographics(demographicsFromMember(data.curler));
     }
-    setGuardian({
-      firstName: data.registration.guardian_first_name || '',
-      lastName: data.registration.guardian_last_name || '',
-      email: data.registration.guardian_email || '',
-      phone: data.registration.guardian_phone || '',
-    });
+    setGuardian(
+      prefillGuardianFields({
+        registration: data.registration,
+        curler: data.curler,
+        submitter: data.submitter,
+        isStaffCreate,
+        submitterIsMinor: isMinorDate(data.submitter?.dateOfBirth || ''),
+      }),
+    );
     setNameTagName(data.curler?.nameTagName || '');
     setNameTagIncludePronouns(data.curler?.nameTagIncludePronouns ?? null);
     setNameTagReplacementQuantity(parseNameTagReplacementQuantity(data.registration.name_tag_replacement_quantity));
-  }, []);
+  }, [isStaffCreate]);
 
   const hydrateDraftFromServerById = useCallback(
     async (draftId: number) => {
@@ -2583,11 +2596,10 @@ export default function RegistrationShellPage() {
   }, [windowState]);
 
   const membershipValidityLabel = useMemo(() => {
-    const startDate = windowState?.season.startDate;
     const endDate = windowState?.season.endDate;
-    if (!startDate || !endDate) return null;
-    return `This membership will be valid from ${formatRegistrationDisplayDate(startDate)} to ${formatRegistrationDisplayDate(endDate)}.`;
-  }, [windowState?.season.endDate, windowState?.season.startDate]);
+    if (!endDate) return null;
+    return `This membership will be valid through ${formatRegistrationDisplayDate(endDate)}.`;
+  }, [windowState?.season.endDate]);
 
   const resumeCurlerName = useMemo(() => {
     if (resumeOffer === 'server' && serverResume?.curler) {
@@ -2635,19 +2647,20 @@ export default function RegistrationShellPage() {
     profiles,
   ]);
 
+  const previousSessionDisplayName = windowState?.previousRegistrationSessionDisplayName?.trim() || null;
+
   const unrecognizedReturningEmailCopy = useMemo(() => {
-    const explicit = windowState?.previousRegistrationSessionDisplayName?.trim();
-    if (explicit) {
+    if (previousSessionDisplayName) {
       return {
-        question: `We do not recognize this email address. Did you curl in the ${explicit} session?`,
-        yesOption: `Yes, I curled in ${explicit}`,
+        question: `We do not recognize this email address. Did you curl in the ${previousSessionDisplayName} session?`,
+        yesOption: `Yes, I curled in ${previousSessionDisplayName}`,
       };
     }
     return {
       question: 'We do not recognize this email address. Did you curl in the previous session?',
       yesOption: 'Yes, I curled in the previous session',
     };
-  }, [windowState?.previousRegistrationSessionDisplayName]);
+  }, [previousSessionDisplayName]);
 
   function resetReturningGuestLoginFlow() {
     setReturningGuestLoginPhase(null);
@@ -3621,6 +3634,10 @@ export default function RegistrationShellPage() {
                 priorities: input.priorities,
                 priorLeagueDecisions: input.priorLeagueDecisions,
                 basicIceFallbackInterest: input.basicIceFallbackInterest ?? prev.basicIceFallbackInterest,
+                tuesdayBackupWaitlistId:
+                  input.tuesdayBackupWaitlistId !== undefined
+                    ? input.tuesdayBackupWaitlistId
+                    : prev.tuesdayBackupWaitlistId,
               }
             : prev,
         );
@@ -3835,6 +3852,7 @@ export default function RegistrationShellPage() {
             ? []
             : guestLeagueSelectionRef.current?.priorities ?? leaguePayload?.priorities ?? [],
           basicIceFallbackInterest: leaguePayload?.basicIceFallbackInterest ?? null,
+          tuesdayBackupWaitlistId: leaguePayload?.tuesdayBackupWaitlistId ?? null,
         });
         rememberRegistrationCurlerNameForSuccess(data.registrationId, registeringCurlerName);
         clearLocalDraft();
@@ -4163,13 +4181,13 @@ export default function RegistrationShellPage() {
     const allLines = [...membershipPayment.feePreview.lineItems, ...membershipPayment.feePreview.discountLineItems];
     const floorMinor = membershipPayment.feePreview.totalDueMinor;
     const ceilingMinor = membershipPayment.feePreview.estimatedMaximumTotalDueMinor ?? floorMinor;
+    const isDeferredPayment = membershipPayment.paymentDecision.outcome === 'deferred_payment';
     // Only quote a range while placement is unsettled and an unguaranteed league could still add cost.
-    const showEstimatedRange =
-      membershipPayment.paymentDecision.outcome === 'deferred_payment' && ceilingMinor > floorMinor;
+    const showEstimatedRange = isDeferredPayment && ceilingMinor > floorMinor;
     const totalLabel =
       membershipPayment.paymentDecision.outcome === 'no_payment_required'
         ? 'Total due now'
-        : showEstimatedRange
+        : isDeferredPayment
           ? 'Estimated total'
           : 'Total due now';
     const totalDisplay =
@@ -4211,7 +4229,7 @@ export default function RegistrationShellPage() {
       case 'waitlist_placement_pending':
         return 'One or more leagues on your list are not guaranteed yet, so payment waits until placement settles.';
       case 'play_in_placement_pending':
-        return 'A play-in league choice depends on play-in results before payment can be finalized.';
+        return 'Registrations for Tuesday League have deferred payment until team placement is finalized.';
       case 'non_guaranteed_league_defers_payment':
       case 'return_subject_to_availability':
         return 'One or more league choices is subject to availability, so payment waits until placement is confirmed.';
@@ -4679,7 +4697,9 @@ export default function RegistrationShellPage() {
               })),
               {
                 value: RETURNING_IDENTITY_OTHER_RETURNING_VALUE,
-                label: 'Someone else who is a returning member from Winter 2026',
+                label: previousSessionDisplayName
+                  ? `Someone else who is a returning member from ${previousSessionDisplayName}`
+                  : 'Someone else who is a returning member from the previous session',
                 description: 'They will need to give you permission to register on their behalf.',
               },
               {
@@ -5495,13 +5515,12 @@ export default function RegistrationShellPage() {
           <div className="rounded-2xl border border-gray-200 p-4 text-sm text-gray-700">
             <p>
               <span className="font-medium text-gray-900">Membership:</span>{' '}
-              {membershipPayment?.selection.membershipOption === 'social'
-                ? 'Social membership'
-                : membershipPayment?.selection.membershipOption === 'none'
-                  ? 'None'
-                  : membershipPayment?.selection.membershipOption === 'junior_recreational'
-                    ? 'Junior Recreational'
-                    : 'Regular membership'}
+              {formatReviewMembershipLabel({
+                membershipOption: membershipPayment?.selection.membershipOption,
+                existingSeasonMembership: membershipPayment?.existingSeasonMembership,
+                hasLifetimeMembership: membershipPayment?.hasLifetimeMembership,
+                seasonName,
+              })}
             </p>
             {membershipPayment?.feePreview.lineItems.some((item) => item.lineType === 'spare_only_fee') ? (
               <p>
@@ -5533,20 +5552,19 @@ export default function RegistrationShellPage() {
                         <p className="font-medium text-gray-900">
                           {index + 1}. {leagueName(entry.leagueId)}
                         </p>
-                        {shouldShowGuaranteeChip(entry.label) ? (
-                          <span
-                            className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-primary-teal shadow-sm"
-                            aria-describedby={
-                              isByotGuaranteedReturnCaveat(entry.label, league, {
-                                onExistingTeam: onExistingByotTeam,
-                              })
-                                ? byotGuaranteedReturnFootnoteId(league, byotReturnCaveatIdPrefix)
-                                : undefined
-                            }
-                          >
-                            {guaranteeChipLabel(entry.label, league, { onExistingTeam: onExistingByotTeam })}
-                          </span>
-                        ) : null}
+                        <GuaranteeChip
+                          label={entry.label}
+                          league={league}
+                          onExistingTeam={onExistingByotTeam}
+                          className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-primary-teal shadow-sm"
+                          ariaDescribedBy={
+                            isByotGuaranteedReturnCaveat(entry.label, league, {
+                              onExistingTeam: onExistingByotTeam,
+                            })
+                              ? byotGuaranteedReturnFootnoteId(league, byotReturnCaveatIdPrefix)
+                              : undefined
+                          }
+                        />
                       </div>
                       {rosterText ? <p className="mt-1 text-gray-600">Team roster: {rosterText}</p> : null}
                     </div>
@@ -5568,6 +5586,13 @@ export default function RegistrationShellPage() {
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
+              ) : null}
+              {leaguePayload?.tuesdayBackupWaitlistId != null ? (
+                <p className="mt-3 text-gray-600">
+                  <span className="font-medium text-gray-900">Tuesday League back-up waitlist (#1 priority):</span>{' '}
+                  {leaguePayload.leagues.find((league) => league.waitlistId === leaguePayload.tuesdayBackupWaitlistId)
+                    ?.name ?? 'Selected waitlist'}
+                </p>
               ) : null}
               {leaguePayload?.basicIceFallbackInterest === true ? (
                 <p className="mt-3 text-gray-600">
@@ -5591,28 +5616,32 @@ export default function RegistrationShellPage() {
           ) : null}
           {renderFeeSummary()}
           {reviewQuoteReady && membershipPayment ? (
-            <>
-              <p className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
-                {membershipPayment.paymentDecision.outcome === 'deferred_payment'
-                  ? 'Payment is deferred. We will contact you when your registration is ready for payment.'
-                  : membershipPayment.paymentDecision.outcome === 'no_payment_required'
-                    ? 'No payment is required now.'
-                    : membershipPayment.payLaterAvailable
-                      ? `You can pay now, or choose Pay later to receive an invoice by email. All invoices must be paid ${membershipPayment.paymentDeadlineDisplay ?? 'before leagues begin'}.`
-                      : 'Payment is due now to complete this registration.'}
-              </p>
-              {membershipPayment.paymentDecision.outcome === 'deferred_payment' &&
-              membershipPayment.paymentDecision.deferralReasons.length > 0 ? (
-                <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950">
-                  <h2 className="font-semibold">Why payment is deferred</h2>
+            membershipPayment.paymentDecision.outcome === 'deferred_payment' ? (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950">
+                <p className="font-semibold">
+                  Payment is deferred. We will contact you when your registration is ready for payment.
+                </p>
+                {membershipPayment.paymentDecision.deferralReasons.length === 1 ? (
+                  <p className="mt-1.5">
+                    {deferralReasonText(membershipPayment.paymentDecision.deferralReasons[0])}
+                  </p>
+                ) : membershipPayment.paymentDecision.deferralReasons.length > 1 ? (
                   <ul className="mt-2 list-disc space-y-1 pl-5">
                     {membershipPayment.paymentDecision.deferralReasons.map((reason) => (
                       <li key={reason}>{deferralReasonText(reason)}</li>
                     ))}
                   </ul>
-                </div>
-              ) : null}
-            </>
+                ) : null}
+              </div>
+            ) : (
+              <p className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
+                {membershipPayment.paymentDecision.outcome === 'no_payment_required'
+                  ? 'No payment is required now.'
+                  : membershipPayment.payLaterAvailable
+                    ? `You can pay now, or choose Pay later to receive an invoice by email. All invoices must be paid ${membershipPayment.paymentDeadlineDisplay ?? 'before leagues begin'}.`
+                    : 'Payment is due now to complete this registration.'}
+              </p>
+            )
           ) : null}
           <FormField
             label="Comments for the Membership Committee"

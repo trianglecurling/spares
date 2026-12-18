@@ -18,10 +18,10 @@ describe('isTuesdayEveningLeague', () => {
 });
 
 describe('isTuesdayPlaydownTeam', () => {
-  test('treats stored playdown, projected playdown, and ineligible single-returner as playdown', () => {
+  test('treats stored playdown teams as playdown', () => {
     expect(isTuesdayPlaydownTeam({ status: 'playdown' })).toBe(true);
-    expect(isTuesdayPlaydownTeam({ status: 'pending', projectedStatus: 'projected_playdown' })).toBe(true);
-    expect(isTuesdayPlaydownTeam({ status: 'pending', projectedStatus: 'ineligible_single_returner' })).toBe(true);
+    expect(isTuesdayPlaydownTeam({ status: 'pending', projectedStatus: 'projected_playdown' })).toBe(false);
+    expect(isTuesdayPlaydownTeam({ status: 'pending', projectedStatus: 'ineligible_single_returner' })).toBe(false);
   });
 
   test('does not treat guaranteed, projected-in, or settled teams as playdown', () => {

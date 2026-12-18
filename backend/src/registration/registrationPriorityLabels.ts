@@ -7,6 +7,7 @@ import {
   labelPriorityEntries,
   priorityRosterAllReturning,
   priorityRosterIsComplete,
+  priorityRosterMeetsPlayInMinimum,
   type LeaguePriorityGuaranteeLabel,
   type PriorityLabelCandidate,
   type PriorityLabelMode,
@@ -44,6 +45,7 @@ export function asPriorityLeague(row: {
   format: 'teams' | 'doubles' | 'instructional';
   waitlist_id: number | null;
   is_play_in_based: number | boolean | null;
+  exempt_from_return_quota?: number | boolean | null;
   registration_fee_minor: number | null;
 }): PriorityLeagueShape {
   return {
@@ -51,6 +53,7 @@ export function asPriorityLeague(row: {
     format: row.format,
     allowsWaitlist: row.waitlist_id != null,
     isPlayInBased: row.is_play_in_based === 1 || row.is_play_in_based === true,
+    exemptFromReturnQuota: row.exempt_from_return_quota === 1 || row.exempt_from_return_quota === true,
     registrationFeeMinor: row.registration_fee_minor ?? 0,
   };
 }
@@ -89,6 +92,7 @@ export function evaluateGuaranteeLabels(
           }),
       );
       const hasReturnRight =
+        !leagueRow.league.isPlayInBased &&
         input.mode === 'priority' &&
         input.isReturningMember &&
         predecessorId != null &&
@@ -101,11 +105,13 @@ export function evaluateGuaranteeLabels(
           priorityRank: priority.priorityRank,
           hasReturnRight,
           rosterComplete: priorityRosterIsComplete(leagueRow.league, priority, input.memberId),
+          rosterMeetsPlayInMinimum: priorityRosterMeetsPlayInMinimum(leagueRow.league, priority, input.memberId),
           rosterAllReturning: priorityRosterAllReturning(leagueRow.league, priority, returnEligible, input.memberId),
           feeMinor: leagueRow.league.registrationFeeMinor,
           allowsWaitlist: leagueRow.league.allowsWaitlist,
           isPlayInBased: leagueRow.league.isPlayInBased === true,
           isInstructional: leagueRow.league.format === 'instructional',
+          exemptFromReturnQuota: leagueRow.league.exemptFromReturnQuota === true,
         },
       ];
     });
