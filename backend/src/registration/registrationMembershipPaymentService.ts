@@ -440,10 +440,31 @@ async function priorityTeammatesDisplayText(priority: {
   });
 }
 
-async function registrationSummaryLines(context: RegistrationContext): Promise<string[]> {
+function membershipSummaryLineForContext(context: RegistrationContext): string | null {
+  if (!context.membershipOption || context.membershipOption === 'none') return null;
+  const held = context.existingSeasonMembership;
+  const alreadyHeld =
+    held != null &&
+    (held === 'regular'
+      ? context.membershipOption === 'regular' || context.membershipOption === 'regular_spare_only'
+      : held === context.membershipOption);
+  if (alreadyHeld) {
+    if (
+      context.membershipOption === 'regular_spare_only' &&
+      !context.selections.some((selection) => selection.selectionType === 'spare_only')
+    ) {
+      return 'Spare-only ice privileges';
+    }
+    return null;
+  }
+  return MEMBERSHIP_OPTION_LABELS[context.membershipOption] ?? `${context.membershipOption.replace(/_/g, ' ')} membership`;
+}
+
+export async function registrationSummaryLines(context: RegistrationContext): Promise<string[]> {
   const lines: string[] = [];
-  if (context.membershipOption && context.membershipOption !== 'none') {
-    lines.push(`${context.membershipOption.replace(/_/g, ' ')} membership`);
+  const membershipLine = membershipSummaryLineForContext(context);
+  if (membershipLine) {
+    lines.push(membershipLine);
   }
 
   const evaluation = evaluateLeaguePriorities(context);
@@ -3239,6 +3260,7 @@ export async function convertUnpaidImmediateRegistrationToAwaitingPlacement(inpu
     messageType: 'registration_submitted_deferred_payment',
     payload: {
       amountDueMinor: evaluation.feePreview.totalDueMinor,
+      deferralReasons: evaluation.paymentDecision.deferralReasons,
       summaryLines: await registrationSummaryLines(context),
     },
   });

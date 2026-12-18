@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   automaticSabbaticalExplanation,
+  formatRegistrationDeferralReason,
   formatRegistrationTeammatesDisplay,
   renderRegistrationEmail,
 } from './registrationEmailService.js';
+import { registrationSummaryLines } from './registrationMembershipPaymentService.js';
+import { league, registrationContext } from './registrationTestFixtures.js';
 
 describe('Phase 9 registration email rendering', () => {
   test('formatRegistrationTeammatesDisplay joins account-linked and pending names', () => {
@@ -530,5 +533,79 @@ describe('Phase 9 registration email rendering', () => {
     expect(rendered.textBody).not.toContain('Payment is due upon receipt');
     expect(rendered.htmlBody).not.toContain('Payment is due upon receipt');
     expect(rendered.htmlBody).not.toContain('Payment is due by');
+  });
+
+  test('deferred registration email formats technical deferral codes into plain English and includes view link', () => {
+    const rendered = renderRegistrationEmail('registration_submitted_deferred_payment', {
+      curlerName: 'Alex Curler',
+      seasonName: '2026-27',
+      sessionName: 'Winter',
+      summaryLines: ['1. Tuesday Evening — Play-in', 'Sabbatical: Hump Day'],
+      deferralReasons: ['play_in_placement_pending', 'waitlist_placement_pending'],
+      dashboardUrl: 'https://example.test/registration/view/1',
+    });
+
+    expect(rendered.textBody).not.toContain('play_in_placement_pending');
+    expect(rendered.htmlBody).not.toContain('play_in_placement_pending');
+    expect(rendered.textBody).not.toContain('waitlist_placement_pending');
+    expect(rendered.textBody).toContain(
+      'Registrations for Tuesday League have deferred payment until team placement is finalized.',
+    );
+    expect(rendered.textBody).toContain(
+      'One or more leagues on your list are not guaranteed yet, so payment waits until placement settles.',
+    );
+    expect(rendered.textBody).toContain('View your registration: https://example.test/registration/view/1');
+    expect(rendered.htmlBody).toContain('href="https://example.test/registration/view/1"');
+    expect(rendered.htmlBody).toContain('View your registration');
+  });
+
+  test('immediate registration email includes view registration link', () => {
+    const rendered = renderRegistrationEmail('registration_submitted_immediate_payment', {
+      curlerName: 'Alex Curler',
+      seasonName: '2026-27',
+      sessionName: 'Winter',
+      amountDueMinor: 15000,
+      paymentUrl: 'https://example.test/pay',
+      dashboardUrl: 'https://example.test/registration/view/1',
+      summaryLines: ['1. Hump Day — Guaranteed return'],
+    });
+
+    expect(rendered.textBody).toContain('View your registration: https://example.test/registration/view/1');
+    expect(rendered.htmlBody).toContain('href="https://example.test/registration/view/1"');
+    expect(rendered.htmlBody).toContain('View your registration');
+  });
+
+  test('formatRegistrationDeferralReason handles unknown snake_case technical codes safely', () => {
+    expect(formatRegistrationDeferralReason('some_future_internal_code')).toBe(
+      'Payment timing depends on placement or staff review.',
+    );
+    expect(formatRegistrationDeferralReason('Custom human explanation.')).toBe('Custom human explanation.');
+  });
+
+  test('registrationSummaryLines omits regular membership when member already holds it', async () => {
+    const humpDay = league({ id: 10, name: 'Hump Day', sessionId: 2 });
+    const tuesday = league({ id: 11, name: 'Tuesday Evening', sessionId: 2, isPlayInBased: true });
+
+    const alreadyMemberLines = await registrationSummaryLines(
+      registrationContext({
+        membershipOption: 'regular',
+        existingSeasonMembership: 'regular',
+        leagues: { 10: humpDay, 11: tuesday },
+        priorities: [{ leagueId: 11, priorityRank: 1 }],
+        selections: [{ leagueId: 10, selectionType: 'sabbatical' }],
+      }),
+    );
+    expect(alreadyMemberLines.some((line) => /membership/i.test(line))).toBe(false);
+    expect(alreadyMemberLines).toContain('Sabbatical: Hump Day');
+
+    const newMemberLines = await registrationSummaryLines(
+      registrationContext({
+        membershipOption: 'regular',
+        existingSeasonMembership: null,
+        leagues: { 10: humpDay },
+        priorities: [{ leagueId: 10, priorityRank: 1 }],
+      }),
+    );
+    expect(newMemberLines[0]).toBe('Regular membership');
   });
 });

@@ -502,6 +502,43 @@ function waitlistPositionLabel(position?: number | null, waitlistSize?: number |
   return 'Not available';
 }
 
+const DEFERRAL_REASON_LABELS: Record<string, string> = {
+  waitlist_placement_pending:
+    'One or more leagues on your list are not guaranteed yet, so payment waits until placement settles.',
+  play_in_placement_pending:
+    'Registrations for Tuesday League have deferred payment until team placement is finalized.',
+  non_guaranteed_league_defers_payment:
+    'One or more league choices is subject to availability, so payment waits until placement is confirmed.',
+  return_subject_to_availability:
+    'One or more league choices is subject to availability, so payment waits until placement is confirmed.',
+  junior_financial_assistance_requires_review:
+    'Junior Recreational financial assistance needs staff review.',
+  staff_review_required: 'Staff review is required before payment can be finalized.',
+  registration_has_pending_placement:
+    'League placement is pending before payment can be finalized.',
+};
+
+export function formatRegistrationDeferralReason(reason: string): string {
+  const trimmed = reason.trim();
+  if (!trimmed) return '';
+  const mapped = DEFERRAL_REASON_LABELS[trimmed];
+  if (mapped) return mapped;
+  if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(trimmed)) {
+    return 'Payment timing depends on placement or staff review.';
+  }
+  return trimmed;
+}
+
+function formatRegistrationDeferralReasons(reasons?: Array<string | null | undefined> | null): string[] {
+  return Array.from(
+    new Set(
+      (reasons ?? [])
+        .map((reason) => (reason ? formatRegistrationDeferralReason(reason) : ''))
+        .filter(Boolean),
+    ),
+  );
+}
+
 interface RenderedRegistrationEmail {
   subject: string;
   htmlBody: string;
@@ -516,8 +553,9 @@ export function renderRegistrationEmail(messageType: RegistrationMessageType, pa
   const summaryText = textList(payload.summaryLines);
   const registrationDetailsHtml = listItems(payload.registrationDetailLines ?? payload.summaryLines);
   const registrationDetailsText = textList(payload.registrationDetailLines ?? payload.summaryLines);
-  const deferralHtml = listItems(payload.deferralReasons);
-  const deferralText = textList(payload.deferralReasons);
+  const formattedDeferralReasons = formatRegistrationDeferralReasons(payload.deferralReasons);
+  const deferralHtml = formattedDeferralReasons.length > 0 ? listItems(formattedDeferralReasons) : '';
+  const deferralText = formattedDeferralReasons.length > 0 ? textList(formattedDeferralReasons) : '';
   const receiptHtml = receiptTableHtml(payload);
   const receiptText = receiptTableText(payload);
   const paymentAndMembershipContactHtml = registrationContactHtml(['payment', 'membership']);
@@ -545,6 +583,7 @@ export function renderRegistrationEmail(messageType: RegistrationMessageType, pa
           <p><strong>Amount due:</strong> ${money(payload.amountDueMinor)}</p>
           ${payload.deadlineText ? `<p><strong>Payment is due</strong> ${escapeHtml(payload.deadlineText)} to secure your league selections.</p>` : ''}
           ${paymentLinkHtml(payload)}
+          ${payload.dashboardUrl ? `<p><a href="${escapeHtml(payload.dashboardUrl)}">View your registration</a></p>` : ''}
           ${paymentAndMembershipContactHtml}
         `,
         textBody: [
@@ -557,6 +596,7 @@ export function renderRegistrationEmail(messageType: RegistrationMessageType, pa
           `Amount due: ${money(payload.amountDueMinor)}`,
           payload.deadlineText ? `Payment is due ${payload.deadlineText} to secure your league selections.` : null,
           `Payment link: ${payload.paymentUrl ?? 'Not available'}`,
+          payload.dashboardUrl ? `View your registration: ${payload.dashboardUrl}` : null,
           '',
           paymentAndMembershipContactText,
         ].filter(Boolean).join('\n'),
@@ -567,14 +607,27 @@ export function renderRegistrationEmail(messageType: RegistrationMessageType, pa
         htmlBody: `
           <h2>Registration submitted</h2>
           <p>Hi ${escapeHtml(curlerName)},</p>
-          <p>You do not need to pay yet. Some of your registration choices require placement or staff review first. We will email you when your payment is ready.</p>
+          <p>Your registration for ${escapeHtml(season)} has been submitted. You do not need to pay yet — some of your registration choices require placement or staff review first. We will email you when payment is ready.</p>
           ${summaryHtml}
-          <p><strong>Why payment is deferred:</strong></p>
-          ${deferralHtml}
+          ${deferralHtml ? `<p><strong>Why payment is deferred:</strong></p>\n          ${deferralHtml}` : ''}
           ${payload.paymentUrl ? paymentLinkHtml(payload) : ''}
+          ${payload.dashboardUrl ? emailPrimaryButtonHtml(payload.dashboardUrl, 'View your registration') : ''}
           ${membershipContactHtml}
         `,
-        textBody: `Registration submitted - payment will come later\n\nYou do not need to pay yet. Some choices require placement or staff review first.\n\n${summaryText}\n\nWhy payment is deferred:\n${deferralText}\n\n${payload.paymentUrl ? `Payment link: ${payload.paymentUrl}\n\n` : ''}${membershipContactText}`,
+        textBody: [
+          'Registration submitted - payment will come later',
+          '',
+          `Hi ${curlerName},`,
+          '',
+          `Your registration for ${season} has been submitted. You do not need to pay yet — some of your registration choices require placement or staff review first. We will email you when payment is ready.`,
+          '',
+          summaryText,
+          deferralText ? `\nWhy payment is deferred:\n${deferralText}` : null,
+          payload.paymentUrl ? `\nPayment link: ${payload.paymentUrl}` : null,
+          payload.dashboardUrl ? `\nView your registration: ${payload.dashboardUrl}` : null,
+          '',
+          membershipContactText,
+        ].filter((part): part is string => part != null).join('\n'),
       };
     case 'registration_payment_received':
       return {
