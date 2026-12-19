@@ -28,8 +28,13 @@ export function resolveDesiredLeagueCount(value: number | null | undefined): num
   return Math.max(0, Math.trunc(value));
 }
 
-export function protectedLeagueBudget(desiredLeagueCount: number): number {
-  return Math.min(2, Math.max(0, desiredLeagueCount));
+export function protectedLeagueBudget(desiredLeagueCount: number, isLifetimeMember = false): number {
+  const desired = Math.max(0, desiredLeagueCount);
+  return isLifetimeMember ? desired : Math.min(2, desired);
+}
+
+function memberIsLifetime(snapshot: RosterRebuildSnapshot, memberId: number): boolean {
+  return snapshot.members.get(memberId)?.isLifetimeMember === true;
 }
 
 /** Matches registration: a free league has an effective registration fee of 0. */
@@ -259,7 +264,10 @@ function placeDoublesReturns(
         continue;
       }
       const quotaRank = quotaRankForLeague(registration, leagues, league.id);
-      if (!league.exemptFromReturnQuota && quotaRank > 2) {
+      const memberProtectedLimit = memberIsLifetime(snapshot, registration.memberId)
+        ? resolveDesiredLeagueCount(registration.desiredLeagueCount)
+        : 2;
+      if (!league.exemptFromReturnQuota && quotaRank > memberProtectedLimit) {
         result.notes.push({
           code: 'doubles_rank_too_low',
           leagueId: league.id,
@@ -308,7 +316,10 @@ function placeDoublesReturns(
         continue;
       }
       const partnerQuotaRank = quotaRankForLeague(partnerReg, leagues, league.id);
-      if (!league.exemptFromReturnQuota && partnerQuotaRank > 2) {
+      const partnerProtectedLimit = memberIsLifetime(snapshot, partnerId)
+        ? resolveDesiredLeagueCount(partnerReg.desiredLeagueCount)
+        : 2;
+      if (!league.exemptFromReturnQuota && partnerQuotaRank > partnerProtectedLimit) {
         result.notes.push({
           code: 'doubles_partner_rank_too_low',
           leagueId: league.id,
@@ -389,10 +400,12 @@ function placeNormalReturns(
 ): void {
   for (const registration of snapshot.registrations) {
     const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
+    const isLifetime = memberIsLifetime(snapshot, registration.memberId);
+    const protectedLimit = isLifetime ? desired : 2;
     let totalRemaining = Math.max(0, desired - occupiedLeagueCount(snapshot, roster, registration.memberId));
     let quotaRemaining = Math.max(
       0,
-      protectedLeagueBudget(desired) - occupiedQuotaLeagueCount(snapshot, roster, registration.memberId),
+      protectedLeagueBudget(desired, isLifetime) - occupiedQuotaLeagueCount(snapshot, roster, registration.memberId),
     );
     const existingCount = occupiedLeagueCount(snapshot, roster, registration.memberId);
     const returning: Array<{ priority: RosterRebuildPriority; exempt: boolean }> = [];
@@ -421,7 +434,7 @@ function placeNormalReturns(
         });
         continue;
       }
-      if (isExempt || quotaRank <= 2) returning.push({ priority, exempt: isExempt });
+      if (isExempt || quotaRank <= protectedLimit) returning.push({ priority, exempt: isExempt });
       else rank3Plus.push(priority);
     }
 
@@ -545,11 +558,13 @@ function seedRank3PlusHolds(
 ): void {
   for (const registration of snapshot.registrations) {
     const desired = resolveDesiredLeagueCount(registration.desiredLeagueCount);
+    const isLifetime = memberIsLifetime(snapshot, registration.memberId);
+    const protectedLimit = isLifetime ? desired : 2;
     const totalCommitted = occupiedLeagueCount(snapshot, roster, registration.memberId);
     const committed = occupiedQuotaLeagueCount(snapshot, roster, registration.memberId);
     let remaining = Math.min(
       Math.max(0, desired - totalCommitted),
-      Math.max(0, protectedLeagueBudget(desired) - committed),
+      Math.max(0, protectedLeagueBudget(desired, isLifetime) - committed),
     );
     const candidates: RosterRebuildPriority[] = [];
     let exemptAbove = 0;
@@ -559,7 +574,7 @@ function seedRank3PlusHolds(
       const quotaRank = priority.rank - exemptAbove;
       if (isExempt) exemptAbove += 1;
       if (!league || league.category !== 'normal') continue;
-      if (isExempt || quotaRank <= 2) continue;
+      if (isExempt || quotaRank <= protectedLimit) continue;
       const predId = league.predecessorLeagueId;
       if (predId == null) continue;
       if (!(predecessorMembers.get(predId)?.has(registration.memberId) ?? false)) continue;
@@ -851,11 +866,15 @@ function holdDecision(input: {
   | { kind: 'decline'; outcome: WaitlistEventOutcome; reason: string } {
   const registration = input.registrationByMember.get(input.memberId);
   const desired = resolveDesiredLeagueCount(registration?.desiredLeagueCount);
+  const isLifetime = memberIsLifetime(input.snapshot, input.memberId);
   const totalCommitted = occupiedLeagueCount(input.snapshot, input.roster, input.memberId);
   const committed = occupiedQuotaLeagueCount(input.snapshot, input.roster, input.memberId);
   const allowance = input.league.exemptFromReturnQuota
     ? Math.max(0, desired - totalCommitted)
-    : Math.min(Math.max(0, desired - totalCommitted), Math.max(0, protectedLeagueBudget(desired) - committed));
+    : Math.min(
+        Math.max(0, desired - totalCommitted),
+        Math.max(0, protectedLeagueBudget(desired, isLifetime) - committed),
+      );
   const memberHolds = [...input.holds.values()]
     .filter((hold) => hold.memberId === input.memberId)
     .sort((a, b) => a.rank - b.rank);
@@ -1171,6 +1190,7 @@ function runLotteryFillStage(
     league: RosterRebuildLeague;
     memberId: number;
     rank: number;
+    isLifetime: boolean;
     tenure: number;
     experience: number;
     random: number;
@@ -1183,10 +1203,11 @@ function runLotteryFillStage(
     quotaCount: number,
     desired: number,
   ): boolean => {
+    const isLifetime = memberIsLifetime(snapshot, registration.memberId);
     if (stage === 'open-registration') {
-      return totalCount < desired && quotaCount < protectedLeagueBudget(desired);
+      return totalCount < desired && quotaCount < protectedLeagueBudget(desired, isLifetime);
     }
-    return totalCount >= 2 && desired > totalCount;
+    return (isLifetime || totalCount >= 2) && desired > totalCount;
   };
 
   const fillUntilSettled = (mode: WaitlistFillMode): void => {
@@ -1217,6 +1238,7 @@ function runLotteryFillStage(
             league,
             memberId: registration.memberId,
             rank: next.rank,
+            isLifetime: member?.isLifetimeMember === true,
             tenure: member?.clubTenureYears ?? 0,
             experience: member?.totalExperienceYears ?? 0,
             random: randomKey.get(registration.memberId) ?? 0,
@@ -1226,6 +1248,7 @@ function runLotteryFillStage(
       }
       if (candidates.length === 0) break;
       candidates.sort((a, b) => {
+        if (a.isLifetime !== b.isLifetime) return a.isLifetime ? -1 : 1;
         if (b.tenure !== a.tenure) return b.tenure - a.tenure;
         if (b.experience !== a.experience) return b.experience - a.experience;
         if (b.random !== a.random) return b.random - a.random;
@@ -1341,7 +1364,8 @@ function waitlistEntryWouldTakeFirstSecond(
   const totalCount = occupiedLeagueCount(snapshot, roster, entry.memberId);
   if (totalCount >= desired) return false;
   if (league.exemptFromReturnQuota) return true;
-  return occupiedQuotaLeagueCount(snapshot, roster, entry.memberId) < protectedLeagueBudget(desired);
+  const isLifetime = memberIsLifetime(snapshot, entry.memberId);
+  return occupiedQuotaLeagueCount(snapshot, roster, entry.memberId) < protectedLeagueBudget(desired, isLifetime);
 }
 
 function waitlistFirstSecondEligibility(
@@ -1427,6 +1451,7 @@ function placeDayLeagues(
     rank: number;
     count: number;
     desired: number;
+    isLifetime: boolean;
     fillingFirstOrSecond: boolean;
     tenure: number;
     experience: number;
@@ -1456,6 +1481,7 @@ function placeDayLeagues(
         rank: priority.rank,
         count,
         desired,
+        isLifetime: member?.isLifetimeMember === true,
         fillingFirstOrSecond: count < 2,
         tenure: member?.clubTenureYears ?? 0,
         experience: member?.totalExperienceYears ?? 0,
@@ -1474,6 +1500,7 @@ function placeDayLeagues(
     }
     if (candidates.length === 0) break;
     candidates.sort((a, b) => {
+      if (a.isLifetime !== b.isLifetime) return a.isLifetime ? -1 : 1;
       if (a.fillingFirstOrSecond !== b.fillingFirstOrSecond) return a.fillingFirstOrSecond ? -1 : 1;
       if (b.tenure !== a.tenure) return b.tenure - a.tenure;
       if (b.experience !== a.experience) return b.experience - a.experience;

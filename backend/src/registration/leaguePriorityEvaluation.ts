@@ -138,7 +138,9 @@ export function resolvedDesiredLeagueCount(context: RegistrationContext): number
 }
 
 export function guaranteeBudget(context: RegistrationContext): number {
-  return guaranteeBudgetFor(resolvedDesiredLeagueCount(context));
+  return guaranteeBudgetFor(resolvedDesiredLeagueCount(context), {
+    isLifetimeMember: context.registrant.hasLifetimeMembership === true,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +200,7 @@ export function evaluateLeaguePriorities(context: RegistrationContext): LeaguePr
     candidates,
     desiredLeagueCount: context.desiredLeagueCount,
     mode: context.registrationState === 'open' ? 'open' : 'priority',
+    isLifetimeMember: context.registrant.hasLifetimeMembership === true,
   });
 }
 
@@ -689,7 +692,7 @@ export function validateLeaguePriorities(context: RegistrationContext): Priority
 
   const evaluation = evaluateLeaguePriorities(context);
 
-  if (evaluation.quotaGuaranteedCount > MAX_PROTECTED_CLAIMS) {
+  if (!context.registrant.hasLifetimeMembership && evaluation.quotaGuaranteedCount > MAX_PROTECTED_CLAIMS) {
     blockingErrors.push(
       blockingError(
         'protected_claim_limit_exceeded',

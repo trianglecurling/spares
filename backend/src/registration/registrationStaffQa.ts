@@ -547,6 +547,7 @@ export async function getStaffReturningPlayersQa(input: {
       email: schema.members.email,
       guardian_email: schema.members.guardian_email,
       date_of_birth: schema.members.date_of_birth,
+      lifetimeMember: schema.members.lifetime_member,
     })
     .from(schema.leagueRoster)
     .innerJoin(schema.members, eq(schema.leagueRoster.member_id, schema.members.id))
@@ -717,6 +718,7 @@ export async function getStaffReturningPlayersQa(input: {
               mode: labelMode,
               memberId: row.memberId,
               isReturningMember: registration.returningMemberAnswer === 1,
+              isLifetimeMember: row.lifetimeMember === 1,
               participatedLeagueIds: participatedByMemberId.get(row.memberId) ?? new Set(),
               sabbaticals: sabbaticalsByMemberId.get(row.memberId) ?? [],
               leaguesById,

@@ -918,6 +918,13 @@ describe('guarantee labels shown while reordering', () => {
   });
 
   test('a valid play-in league entry gets the Tuesday League Rules chip', () => {
+    const twoPlayers: LeaguePriorityInput[] = [
+      {
+        leagueId: 5,
+        priorityRank: 1,
+        teamRosterPlacements: [{ memberId: 100 }, { memberId: 101 }],
+      },
+    ];
     const threePlayers: LeaguePriorityInput[] = [
       {
         leagueId: 5,
@@ -933,6 +940,10 @@ describe('guarantee labels shown while reordering', () => {
       },
     ];
     expect(
+      evaluate({ priorities: twoPlayers, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: false } } }).entries[0]
+        ?.label,
+    ).toBe('play_in_rules_dependent');
+    expect(
       evaluate({ priorities: threePlayers, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: false } } }).entries[0]
         ?.label,
     ).toBe('play_in_rules_dependent');
@@ -944,7 +955,7 @@ describe('guarantee labels shown while reordering', () => {
 
   test('a play-in league with an incomplete team awaits roster entry', () => {
     const priorities: LeaguePriorityInput[] = [
-      { leagueId: 5, priorityRank: 1, teamRosterPlacements: [{ memberId: 100 }, { memberId: 101 }] },
+      { leagueId: 5, priorityRank: 1, teamRosterPlacements: [{ memberId: 100 }] },
     ];
     expect(
       evaluate({ priorities, desiredLeagueCount: 1, playInEntry: { 5: { guaranteed: true } } }).entries[0]?.label,
@@ -953,7 +964,7 @@ describe('guarantee labels shown while reordering', () => {
 
   test('an incomplete play-in roster does not make later leagues superfluous', () => {
     const priorities: LeaguePriorityInput[] = [
-      { leagueId: 5, priorityRank: 1, teamRosterPlacements: [{ memberId: 100 }, { memberId: 101 }] },
+      { leagueId: 5, priorityRank: 1, teamRosterPlacements: [{ memberId: 100 }] },
       { leagueId: 1, priorityRank: 2 },
     ];
     expect(
@@ -964,6 +975,27 @@ describe('guarantee labels shown while reordering', () => {
         playInEntry: { 5: { guaranteed: true } },
       }).entries.map((entry) => entry.label),
     ).toEqual(['awaiting_roster_entry', 'guaranteed_return']);
+  });
+
+  test('lifetime members get guaranteed_return and waitlisted beyond two leagues', () => {
+    const standardD = catalogLeague({ id: 6, name: 'Thursday', registrationFeeMinor: 6000 });
+    const priorities: LeaguePriorityInput[] = [
+      { leagueId: 1, priorityRank: 1 },
+      { leagueId: 2, priorityRank: 2 },
+      { leagueId: 3, priorityRank: 3 },
+      { leagueId: 6, priorityRank: 4 },
+    ];
+    expect(
+      evaluatePriorityList({
+        priorities,
+        leagues: [...allLeagues, standardD],
+        desiredLeagueCount: 4,
+        returnRightLeagueIds: [1, 2, 3],
+        priorLeagueDecisions: [],
+        registrantMemberId: 100,
+        hasLifetimeMembership: true,
+      }).entries.map((entry) => entry.label),
+    ).toEqual(['guaranteed_return', 'guaranteed_return', 'guaranteed_return', 'waitlisted']);
   });
 
   test('a BYOT league is guaranteed only when every teammate is returning', () => {

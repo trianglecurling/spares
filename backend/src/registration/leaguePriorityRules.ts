@@ -19,7 +19,7 @@ export const MAX_PROTECTED_CLAIMS = 2;
 export const MAX_SIMULTANEOUS_SABBATICALS = 2;
 
 /** Minimum players (linked members + pending names) required to declare a play-in team. */
-export const MIN_PLAY_IN_ROSTER_SIZE = 3;
+export const MIN_PLAY_IN_ROSTER_SIZE = 2;
 
 /** Derived guarantee label for a priority list entry. Never stored. */
 export type LeaguePriorityGuaranteeLabel =
@@ -194,7 +194,7 @@ export function priorityRosterIsComplete(
   return countPriorityRoster(priority, registrantMemberId).total === expectedSize;
 }
 
-/** Whether a play-in entry has a valid roster (3 or 4 players for 4-person teams; 2 for doubles). */
+/** Whether a play-in entry has a valid roster (2 to 4 players for 4-person teams; 2 for doubles). */
 export function priorityRosterMeetsPlayInMinimum(
   league: PriorityLeagueShape,
   priority: PriorityRosterShape,
@@ -345,7 +345,7 @@ export type PriorityLabelCandidate = {
   /** Declared team is the full league team size. Always true for non-team leagues. */
   rosterComplete: boolean;
   /**
-   * Play-in entry meets the minimum roster size (3 or 4 players for teams, or
+   * Play-in entry meets the minimum roster size (2 to 4 players for teams, or
    * already attached to an existing declared play-in team).
    */
   rosterMeetsPlayInMinimum?: boolean;
@@ -470,8 +470,12 @@ export function resolveDesiredLeagueCount(value: number | null | undefined): num
   return Math.max(0, Math.min(MAX_DESIRED_LEAGUE_COUNT, Math.trunc(value)));
 }
 
-export function guaranteeBudgetFor(desiredLeagueCount: number): number {
-  return Math.min(MAX_PROTECTED_CLAIMS, resolveDesiredLeagueCount(desiredLeagueCount));
+export function guaranteeBudgetFor(
+  desiredLeagueCount: number,
+  options?: { isLifetimeMember?: boolean },
+): number {
+  const desired = resolveDesiredLeagueCount(desiredLeagueCount);
+  return options?.isLifetimeMember === true ? desired : Math.min(MAX_PROTECTED_CLAIMS, desired);
 }
 
 /**
@@ -575,9 +579,13 @@ export function labelPriorityEntries(input: {
   candidates: PriorityLabelCandidate[];
   desiredLeagueCount: number | null | undefined;
   mode?: PriorityLabelMode;
+  /** Lifetime members are exempt from the 2-league guaranteed-return cap. */
+  isLifetimeMember?: boolean;
 }): PriorityLabelResult {
   const desiredLeagueCount = resolveDesiredLeagueCount(input.desiredLeagueCount);
-  const budget = guaranteeBudgetFor(desiredLeagueCount);
+  const isLifetimeMember = input.isLifetimeMember === true;
+  const protectedLimit = isLifetimeMember ? desiredLeagueCount : MAX_PROTECTED_CLAIMS;
+  const budget = guaranteeBudgetFor(desiredLeagueCount, { isLifetimeMember });
   const entries: LabeledPriorityEntry[] = [...input.candidates]
     .sort((a, b) => a.priorityRank - b.priorityRank)
     .map((candidate) => ({ ...candidate, label: 'subject_to_availability' as const, guaranteed: false }));
@@ -596,7 +604,7 @@ export function labelPriorityEntries(input: {
       if (isExempt) {
         exemptAbove += 1;
       } else {
-        if (quotaRank > MAX_PROTECTED_CLAIMS) continue;
+        if (quotaRank > protectedLimit) continue;
         if (quotaGranted >= budget) continue;
       }
       if (entry.isPlayInBased) continue;
@@ -634,7 +642,7 @@ export function labelPriorityEntries(input: {
       if (entry.guaranteed) continue;
       if (entry.label === 'awaiting_roster_entry') continue;
       // Play-in entries are never guaranteed at registration time. Valid rosters
-      // (3 or 4 players) show "Entry depends on Tuesday League Rules"; shorter
+      // (2 to 4 players) show "Entry depends on Tuesday League Rules"; shorter
       // rosters await more teammates.
       if (entry.isPlayInBased) {
         entry.label =
@@ -649,16 +657,17 @@ export function labelPriorityEntries(input: {
       }
       // Waitlists fill protected spots. Count quota-counting guarantees above this
       // leftover, not later fallbacks or quota-exempt leagues: a rank-3 waitlist
-      // above a rank-4 fallback is still switching into a higher league. Once two
-      // quota-counting spots above are guaranteed, ranks below that are subject to
-      // availability even when the league has a waitlist.
+      // above a rank-4 fallback is still switching into a higher league. Once
+      // protectedLimit quota-counting spots above are guaranteed (2 for standard
+      // members, desiredLeagueCount for Lifetime Members), ranks below that are
+      // subject to availability even when the league has a waitlist.
       const quotaGuaranteesAbove = entries.filter(
         (other) =>
           other.guaranteed &&
           other.exemptFromReturnQuota !== true &&
           other.priorityRank < entry.priorityRank,
       ).length;
-      const waitlistToFillProtectedSpots = entry.allowsWaitlist && quotaGuaranteesAbove < MAX_PROTECTED_CLAIMS;
+      const waitlistToFillProtectedSpots = entry.allowsWaitlist && quotaGuaranteesAbove < protectedLimit;
       entry.label = waitlistToFillProtectedSpots ? 'waitlisted' : 'subject_to_availability';
     }
   }

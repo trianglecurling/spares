@@ -102,4 +102,30 @@ describe('rosterStatusForLeague', () => {
       null,
     );
   });
+
+  test('grants guaranteed_return beyond two leagues for lifetime members', () => {
+    const labels = evaluateGuaranteeLabels({
+      priorities: [
+        { leagueId: 10, priorityRank: 1 },
+        { leagueId: 11, priorityRank: 2 },
+        { leagueId: 12, priorityRank: 3 },
+      ],
+      desiredLeagueCount: 3,
+      mode: 'priority',
+      memberId: 1,
+      isReturningMember: true,
+      isLifetimeMember: true,
+      participatedLeagueIds: new Set([100, 101, 102]),
+      sabbaticals: [],
+      leaguesById: new Map([
+        [10, { id: 10, predecessorLeagueId: 100, league: standardLeague() }],
+        [11, { id: 11, predecessorLeagueId: 101, league: standardLeague() }],
+        [12, { id: 12, predecessorLeagueId: 102, league: standardLeague() }],
+      ]),
+      returnEligibleMemberIdsByLeagueId: new Map(),
+    });
+    expect(labels.get(10)).toBe('guaranteed_return');
+    expect(labels.get(11)).toBe('guaranteed_return');
+    expect(labels.get(12)).toBe('guaranteed_return');
+  });
 });

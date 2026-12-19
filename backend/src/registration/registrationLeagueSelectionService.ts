@@ -315,6 +315,7 @@ async function catalogPayloadFromContext(
   return {
     leagues,
     registrationState: context.registrationState,
+    hasLifetimeMembership: context.registrant.hasLifetimeMembership === true,
     priorities: context.priorities,
     desiredLeagueCount: extras.desiredLeagueCount,
     maxDesiredLeagueCount: MAX_DESIRED_LEAGUE_COUNT,

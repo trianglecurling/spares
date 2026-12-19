@@ -1309,6 +1309,7 @@ export default function RegistrationShellPage() {
         priorLeagueDecisions: leaguePayload?.priorLeagueDecisions ?? [],
         registrantMemberId: registeringCurlerMemberId,
         registrationState: leaguePayload?.registrationState ?? windowState?.state,
+        hasLifetimeMembership: leaguePayload?.hasLifetimeMembership,
       }),
     [leaguePayload, registeringCurlerMemberId, windowState?.state],
   );

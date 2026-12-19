@@ -2102,6 +2102,153 @@ describe('stage open-registration', () => {
       expect.objectContaining({ memberId: 50, leagueId: 3, placementType: 'waitlist' }),
     ]);
   });
+
+  test('lifetime member returning to 3 leagues gets guaranteed return in all 3 with no 2-league cap', () => {
+    const l1 = league({ id: 1, name: 'Monday', category: 'normal', predecessorLeagueId: 101, capacityValue: 16 });
+    const l2 = league({ id: 2, name: 'Wednesday', category: 'normal', predecessorLeagueId: 102, capacityValue: 16 });
+    const l3 = league({ id: 3, name: 'Thursday', category: 'normal', predecessorLeagueId: 103, capacityValue: 16 });
+    const lifetime = member({ memberId: 10, name: 'Life', isLifetimeMember: true });
+    const result = runRosterRebuildStage(
+      snapshot({
+        leagues: [l1, l2, l3],
+        members: membersMap(lifetime),
+        predecessorRosters: [
+          { leagueId: 101, memberId: 10, isTemporarySabbaticalFill: false },
+          { leagueId: 102, memberId: 10, isTemporarySabbaticalFill: false },
+          { leagueId: 103, memberId: 10, isTemporarySabbaticalFill: false },
+        ],
+        registrations: [
+          registration({
+            id: 1,
+            memberId: 10,
+            desiredLeagueCount: 3,
+            priorities: [
+              { leagueId: 1, rank: 1, teammateMemberIds: [], teammateText: null },
+              { leagueId: 2, rank: 2, teammateMemberIds: [], teammateText: null },
+              { leagueId: 3, rank: 3, teammateMemberIds: [], teammateText: null },
+            ],
+          }),
+        ],
+      }),
+      'returning',
+    );
+    expect(result.placements.map((row) => row.leagueId).sort((a, b) => a - b)).toEqual([1, 2, 3]);
+    expect(result.placements.every((row) => row.placementType === 'guaranteed_return')).toBe(true);
+  });
+
+  test('lifetime member is placed into a 3rd league via waitlist immediately after returning members', () => {
+    const l1 = league({ id: 1, name: 'Monday', category: 'normal', capacityValue: 16 });
+    const l2 = league({ id: 2, name: 'Wednesday', category: 'normal', capacityValue: 16 });
+    const l3 = league({ id: 3, name: 'Thursday', category: 'normal', capacityValue: 1, waitlistId: 30 });
+    const lifetime = member({ memberId: 10, name: 'Life', isLifetimeMember: true });
+    const standardMember = member({ memberId: 11, name: 'Regular', isLifetimeMember: false });
+    const result = runRosterRebuildStage(
+      snapshot({
+        leagues: [l1, l2, l3],
+        members: membersMap(lifetime, standardMember),
+        currentRosters: [
+          { leagueId: 1, memberId: 10, isTemporarySabbaticalFill: false },
+          { leagueId: 2, memberId: 10, isTemporarySabbaticalFill: false },
+        ],
+        registrations: [
+          registration({
+            id: 1,
+            memberId: 10,
+            desiredLeagueCount: 3,
+            priorities: [
+              { leagueId: 1, rank: 1, teammateMemberIds: [], teammateText: null },
+              { leagueId: 2, rank: 2, teammateMemberIds: [], teammateText: null },
+              { leagueId: 3, rank: 3, teammateMemberIds: [], teammateText: null },
+            ],
+          }),
+          registration({
+            id: 2,
+            memberId: 11,
+            desiredLeagueCount: 1,
+            priorities: [{ leagueId: 3, rank: 1, teammateMemberIds: [], teammateText: null }],
+          }),
+        ],
+        waitlistEntriesByWaitlistId: new Map([
+          [
+            30,
+            [
+              waitlistEntry({ id: 1, waitlistId: 30, memberId: 10, position: 1 }),
+              waitlistEntry({ id: 2, waitlistId: 30, memberId: 11, position: 2 }),
+            ],
+          ],
+        ]),
+      }),
+      'waitlists',
+    );
+    expect(result.placements).toEqual([
+      expect.objectContaining({ memberId: 10, leagueId: 3, placementType: 'waitlist' }),
+    ]);
+  });
+
+  test('lifetime member has first priority for vacancies in lottery and day-league stages', () => {
+    const l1 = league({ id: 1, name: 'Monday', category: 'normal', capacityValue: 16 });
+    const l2 = league({ id: 2, name: 'Wednesday', category: 'normal', capacityValue: 16 });
+    const l3 = league({ id: 3, name: 'Thursday', category: 'normal', capacityValue: 1, waitlistId: null });
+    const day = league({ id: 4, name: 'Friday Day', category: 'day_league', capacityValue: 1 });
+    const lifetime = member({
+      memberId: 10,
+      name: 'Life',
+      isLifetimeMember: true,
+      clubTenureYears: 1,
+      totalExperienceYears: 1,
+    });
+    const veteran = member({
+      memberId: 11,
+      name: 'Veteran',
+      isLifetimeMember: false,
+      clubTenureYears: 15,
+      totalExperienceYears: 20,
+    });
+    const result = runRosterRebuildStage(
+      snapshot({
+        leagues: [l1, l2, l3, day],
+        members: membersMap(lifetime, veteran),
+        currentRosters: [
+          { leagueId: 1, memberId: 10, isTemporarySabbaticalFill: false },
+          { leagueId: 2, memberId: 10, isTemporarySabbaticalFill: false },
+          { leagueId: 1, memberId: 11, isTemporarySabbaticalFill: false },
+          { leagueId: 2, memberId: 11, isTemporarySabbaticalFill: false },
+        ],
+        registrations: [
+          registration({
+            id: 1,
+            memberId: 10,
+            desiredLeagueCount: 4,
+            priorities: [
+              { leagueId: 1, rank: 1, teammateMemberIds: [], teammateText: null },
+              { leagueId: 2, rank: 2, teammateMemberIds: [], teammateText: null },
+              { leagueId: 3, rank: 3, teammateMemberIds: [], teammateText: null },
+              { leagueId: 4, rank: 4, teammateMemberIds: [], teammateText: null },
+            ],
+          }),
+          registration({
+            id: 2,
+            memberId: 11,
+            desiredLeagueCount: 4,
+            priorities: [
+              { leagueId: 1, rank: 1, teammateMemberIds: [], teammateText: null },
+              { leagueId: 2, rank: 2, teammateMemberIds: [], teammateText: null },
+              { leagueId: 3, rank: 3, teammateMemberIds: [], teammateText: null },
+              { leagueId: 4, rank: 4, teammateMemberIds: [], teammateText: null },
+            ],
+          }),
+        ],
+      }),
+      'third-leagues',
+    );
+    expect(result.placements).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ memberId: 10, leagueId: 3, placementType: 'new_placement' }),
+        expect.objectContaining({ memberId: 10, leagueId: 4, placementType: 'new_placement' }),
+      ]),
+    );
+    expect(result.placements.some((row) => row.memberId === 11)).toBe(false);
+  });
 });
 
 describe('diffRosters', () => {

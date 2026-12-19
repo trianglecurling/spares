@@ -225,12 +225,22 @@ describe('guarantee labeling', () => {
     expect(labelsFor(context)).toEqual(['waitlisted', 'guaranteed_return', 'play_in_rules_dependent']);
   });
 
-  test('valid 3- and 4-person play-in entries depend on Tuesday League Rules', () => {
+  test('valid 2-, 3-, and 4-person play-in entries depend on Tuesday League Rules', () => {
     const playIn = standard(1, {
       isPlayInBased: true,
       leagueType: 'bring_your_own_team',
       format: 'teams',
       allowsWaitlist: false,
+    });
+    const twoPlayerContext = contextWithLeagues([playIn], {
+      priorities: [
+        priority({
+          leagueId: 1,
+          priorityRank: 1,
+          teamRosterPlacements: [{ memberId: 20 }, { memberId: 21 }],
+        }),
+      ],
+      playInEntry: { 1: playInEntryContext(false) },
     });
     const threePlayerContext = contextWithLeagues([playIn], {
       priorities: [
@@ -252,6 +262,7 @@ describe('guarantee labeling', () => {
       ],
       playInEntry: { 1: playInEntryContext(true) },
     });
+    expect(labelsFor(twoPlayerContext)).toEqual(['play_in_rules_dependent']);
     expect(labelsFor(threePlayerContext)).toEqual(['play_in_rules_dependent']);
     expect(labelsFor(fourPlayerContext)).toEqual(['play_in_rules_dependent']);
     expect(evaluateLeaguePriorities(fourPlayerContext).guaranteedCount).toBe(0);
@@ -288,7 +299,7 @@ describe('guarantee labeling', () => {
         priority({
           leagueId: 1,
           priorityRank: 1,
-          teamRosterPlacements: [{ memberId: 20 }, { memberId: 21 }],
+          teamRosterPlacements: [{ memberId: 20 }],
         }),
         priority({ leagueId: 2, priorityRank: 2 }),
       ],
@@ -913,11 +924,11 @@ describe('validation', () => {
     expect(validateLeaguePriorities(context).allowed).toBe(true);
   });
 
-  test('a play-in league with fewer than three players is rejected', () => {
+  test('a play-in league with fewer than two players is rejected', () => {
     const context = contextWithLeagues(
       [standard(1, { isPlayInBased: true, leagueType: 'bring_your_own_team', format: 'teams', name: 'Tuesday League' })],
       {
-        priorities: [priority({ leagueId: 1, priorityRank: 1, teamRosterPlacements: [{ memberId: 20 }, { memberId: 21 }] })],
+        priorities: [priority({ leagueId: 1, priorityRank: 1, teamRosterPlacements: [{ memberId: 20 }] })],
         playInEntry: { 1: playInEntryContext(false) },
       },
     );
@@ -927,11 +938,24 @@ describe('validation', () => {
       'byot_play_in_requires_minimum_roster',
     );
     expect(result.blockingErrors.map((error) => error.message)).toContain(
-      'Tuesday League needs at least 3 players on the team to enter.',
+      'Tuesday League needs at least 2 players on the team to enter.',
     );
   });
 
-  test('a play-in league accepts 3- and 4-person teams', () => {
+  test('a play-in league accepts 2-, 3-, and 4-person teams', () => {
+    const twoPerson = contextWithLeagues([
+      standard(1, { isPlayInBased: true, leagueType: 'bring_your_own_team', format: 'teams' }),
+    ], {
+      priorities: [
+        priority({
+          leagueId: 1,
+          priorityRank: 1,
+          teamRosterPlacements: [{ memberId: 20 }, { memberId: 21 }],
+        }),
+      ],
+      playInEntry: { 1: playInEntryContext(false) },
+    });
+    expect(validateLeaguePriorities(twoPerson).allowed).toBe(true);
     const threePerson = contextWithLeagues([
       standard(1, { isPlayInBased: true, leagueType: 'bring_your_own_team', format: 'teams' }),
     ], {
@@ -1817,5 +1841,79 @@ describe('doubles team sabbaticals', () => {
     expect(validateLeaguePriorities(withDifferentPartner).blockingErrors.map((e) => e.code)).toContain(
       'byot_requires_full_roster',
     );
+  });
+
+  test('lifetime members are exempt from the 2-league guaranteed return cap', () => {
+    const leagues = [
+      standard(1, { predecessorLeagueId: 101 }),
+      standard(2, { predecessorLeagueId: 102 }),
+      standard(3, { predecessorLeagueId: 103 }),
+      standard(4, { predecessorLeagueId: 104, allowsWaitlist: true }),
+    ];
+
+    const threeReturns = contextWithLeagues(leagues, {
+      registrant: {
+        memberId: 1,
+        hasUserAccount: true,
+        isReturningMember: true,
+        hasLifetimeMembership: true,
+      },
+      desiredLeagueCount: 3,
+      participatedLeagueIds: [101, 102, 103],
+      priorities: [
+        priority({ leagueId: 1, priorityRank: 1 }),
+        priority({ leagueId: 2, priorityRank: 2 }),
+        priority({ leagueId: 3, priorityRank: 3 }),
+      ],
+    });
+    expect(guaranteeBudget(threeReturns)).toBe(3);
+    expect(labelsFor(threeReturns)).toEqual(['guaranteed_return', 'guaranteed_return', 'guaranteed_return']);
+    expect(validateLeaguePriorities(threeReturns).allowed).toBe(true);
+
+    const switchPlusThreeReturns = contextWithLeagues(leagues, {
+      registrant: {
+        memberId: 1,
+        hasUserAccount: true,
+        isReturningMember: true,
+        hasLifetimeMembership: true,
+      },
+      desiredLeagueCount: 3,
+      participatedLeagueIds: [101, 102, 103],
+      priorities: [
+        priority({ leagueId: 4, priorityRank: 1 }),
+        priority({ leagueId: 1, priorityRank: 2 }),
+        priority({ leagueId: 2, priorityRank: 3 }),
+        priority({ leagueId: 3, priorityRank: 4 }),
+      ],
+    });
+    expect(labelsFor(switchPlusThreeReturns)).toEqual([
+      'waitlisted',
+      'guaranteed_return',
+      'guaranteed_return',
+      'guaranteed_fallback',
+    ]);
+    expect(validateLeaguePriorities(switchPlusThreeReturns).allowed).toBe(true);
+
+    const addingThirdLeagueWaitlist = contextWithLeagues(leagues, {
+      registrant: {
+        memberId: 1,
+        hasUserAccount: true,
+        isReturningMember: true,
+        hasLifetimeMembership: true,
+      },
+      desiredLeagueCount: 3,
+      participatedLeagueIds: [101, 102],
+      priorities: [
+        priority({ leagueId: 1, priorityRank: 1 }),
+        priority({ leagueId: 2, priorityRank: 2 }),
+        priority({ leagueId: 4, priorityRank: 3 }),
+      ],
+    });
+    expect(labelsFor(addingThirdLeagueWaitlist)).toEqual([
+      'guaranteed_return',
+      'guaranteed_return',
+      'waitlisted',
+    ]);
+    expect(validateLeaguePriorities(addingThirdLeagueWaitlist).allowed).toBe(true);
   });
 });

@@ -320,11 +320,13 @@ export default function LeaguePriorityStep({
         teamSabbaticalsAlreadyRegistered: payload?.teamSabbaticalsAlreadyRegistered ?? [],
         registrantMemberId: registeringCurler.id,
         registrationState: registrationState ?? payload?.registrationState,
+        hasLifetimeMembership: payload?.hasLifetimeMembership,
       }),
     [
       byotEntry,
       desiredLeagueCount,
       leagues,
+      payload?.hasLifetimeMembership,
       payload?.registrationState,
       payload?.returnEligibleMemberIdsByLeagueId,
       payload?.returnRightLeagueIds,
@@ -1034,6 +1036,10 @@ export default function LeaguePriorityStep({
               <h2 id={listLabelId} className="app-section-title">
                 Your league priority list
               </h2>
+              <p className="mt-1 text-sm text-gray-600">
+                Specify your league choices and priority order below. Drag and drop using the handlebars or use the
+                arrow buttons to reorder.
+              </p>
             </div>
 
             {priorities.length === 0 ? (
@@ -1212,7 +1218,7 @@ export default function LeaguePriorityStep({
                               : league.isPlayInBased
                               ? league.format === 'doubles'
                                 ? 'List both players to enter as a team.'
-                                : 'List 3 or 4 players to enter as a team.'
+                                : 'List 2 to 4 players to enter as a team.'
                               : 'Guaranteed return requires a full roster of returning players. Teams with new players go on the waitlist.'
                           }
                           playInCommittedOtherMemberTeams={declaredTeamSummary?.committedOtherMemberTeams}

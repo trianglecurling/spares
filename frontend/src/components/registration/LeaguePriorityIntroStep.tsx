@@ -112,6 +112,11 @@ function ReturningMemberIntro() {
           welcome to add yourself on the <WaitlistsPageLink /> page. For more information, see{' '}
           <WaitlistsExplainerLink />.
         </p>
+        <p className="text-sm text-gray-700">
+          Please note that coming off a waitlist could mean replacing one of your two guaranteed-return leagues. If
+          there are spots open in a league after first and second choices are honored, third leagues are offered by
+          seniority to those who added that league to their priority list.
+        </p>
       </section>
     </>
   );

@@ -96,6 +96,7 @@ export type PriorLeagueDecision = {
 export type RegistrationLeagueCatalogPayload = {
   leagues: LeagueCatalogItem[];
   registrationState?: PriorityLabelMode | 'closed';
+  hasLifetimeMembership?: boolean;
   priorities: LeaguePriorityInput[];
   desiredLeagueCount: number | null;
   maxDesiredLeagueCount: number;
@@ -337,6 +338,7 @@ export function evaluatePriorityList(input: {
   teamSabbaticalsAlreadyRegistered?: TeamSabbaticalAlreadyRegisteredSummary[];
   registrantMemberId: number | null;
   registrationState?: PriorityLabelMode | 'closed';
+  hasLifetimeMembership?: boolean;
 }): PriorityLabelResult {
   const leagues = leagueById(input.leagues);
   const returnRightLeagueIds = new Set(input.returnRightLeagueIds);
@@ -392,6 +394,7 @@ export function evaluatePriorityList(input: {
     candidates,
     desiredLeagueCount: input.desiredLeagueCount,
     mode: input.registrationState === 'open' ? 'open' : 'priority',
+    isLifetimeMember: input.hasLifetimeMembership === true,
   });
 }
 

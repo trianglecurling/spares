@@ -111,6 +111,18 @@ export async function loadRosterRegistrationStatuses(
   const memberIdsToEvaluate = membersWithPriorities.map(([memberId]) => memberId);
   if (memberIdsToEvaluate.length === 0) return result;
 
+  const lifetimeMemberIds = new Set<number>();
+  const memberRows = await db
+    .select({
+      id: schema.members.id,
+      lifetimeMember: schema.members.lifetime_member,
+    })
+    .from(schema.members)
+    .where(inArray(schema.members.id, memberIdsToEvaluate));
+  for (const row of memberRows) {
+    if (row.lifetimeMember === 1) lifetimeMemberIds.add(row.id);
+  }
+
   const participatedByMemberId = new Map<number, Set<number>>();
   const participationRows = await db
     .select({
@@ -208,6 +220,7 @@ export async function loadRosterRegistrationStatuses(
       mode: labelMode,
       memberId,
       isReturningMember: registration.returningMemberAnswer === 1,
+      isLifetimeMember: lifetimeMemberIds.has(memberId),
       participatedLeagueIds: participatedByMemberId.get(memberId) ?? new Set(),
       sabbaticals: sabbaticalsByMemberId.get(memberId) ?? [],
       leaguesById,

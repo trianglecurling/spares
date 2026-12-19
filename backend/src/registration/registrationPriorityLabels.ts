@@ -29,6 +29,7 @@ export type EvaluateGuaranteeLabelsInput = {
   mode: PriorityLabelMode;
   memberId: number;
   isReturningMember: boolean;
+  isLifetimeMember?: boolean;
   participatedLeagueIds: ReadonlySet<number>;
   sabbaticals: Array<{ originalLeagueId: number | null; currentLeagueId: number | null; status: string }>;
   leaguesById: Map<number, GuaranteeLabelLeagueRow>;
@@ -120,6 +121,7 @@ export function evaluateGuaranteeLabels(
     candidates,
     desiredLeagueCount: input.desiredLeagueCount,
     mode: input.mode,
+    isLifetimeMember: input.isLifetimeMember,
   });
   return new Map(evaluation.entries.map((entry) => [entry.leagueId, entry.label]));
 }
