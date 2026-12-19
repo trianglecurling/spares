@@ -49,19 +49,6 @@ function WaitlistsExplainerLink() {
   );
 }
 
-function WaitlistsPageLink() {
-  return (
-    <Link
-      to="/waitlists"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="font-medium text-primary-teal-link underline hover:opacity-90"
-    >
-      Waitlists
-    </Link>
-  );
-}
-
 function ReturningMemberIntro() {
   return (
     <>
@@ -108,14 +95,13 @@ function ReturningMemberIntro() {
         </p>
         <p className="text-sm text-gray-700">
           Upon registering, you will be automatically added to waitlists for leagues that you rank <em>above</em> your
-          second guaranteed return league. Third league requests do not automatically join waitlists, but you are
-          welcome to add yourself on the <WaitlistsPageLink /> page. For more information, see{' '}
-          <WaitlistsExplainerLink />.
+          second guaranteed return league. For more information, see <WaitlistsExplainerLink />.
         </p>
         <p className="text-sm text-gray-700">
-          Please note that coming off a waitlist could mean replacing one of your two guaranteed-return leagues. If
-          there are spots open in a league after first and second choices are honored, third leagues are offered by
-          seniority to those who added that league to their priority list.
+          Please note that coming off a waitlist could mean replacing one of your two guaranteed-return leagues. Third
+          league requests are not added to the permanent waitlist. If there are spots open in a league after first and
+          second choices are honored, third leagues are offered by seniority to those who added that league to their
+          priority list.
         </p>
       </section>
     </>
