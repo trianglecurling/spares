@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   applyPendingRegistrationMembership,
+  pendingRegistrationGrantsIcePrivileges,
   playInMembershipCardParticipation,
   resolveClubTenure,
   resolveIcePrivilegesValidThrough,
@@ -208,6 +209,89 @@ describe('resolveIcePrivilegesValidThrough', () => {
         onSessionRoster: false,
       }),
     ).toBeNull();
+  });
+
+  test('extends ice privileges through the pending registration session end date when later than the current session', () => {
+    expect(
+      resolveIcePrivilegesValidThrough({
+        membershipKind: 'regular',
+        sessionEndDate: '2026-12-31',
+        hasActiveSessionIcePrivilege: false,
+        onSessionRoster: true,
+        pendingRegistrationIceSessionEndDate: '2027-05-31',
+        today: '2026-12-19',
+      }),
+    ).toBe('2027-05-31');
+  });
+
+  test('uses pending registration session end date when the member has no current-session ice privileges', () => {
+    expect(
+      resolveIcePrivilegesValidThrough({
+        membershipKind: 'regular',
+        sessionEndDate: '2026-12-31',
+        hasActiveSessionIcePrivilege: false,
+        onSessionRoster: false,
+        pendingRegistrationIceSessionEndDate: '2027-05-31',
+        today: '2026-12-19',
+      }),
+    ).toBe('2027-05-31');
+  });
+
+  test('ignores expired pending registration session end dates', () => {
+    expect(
+      resolveIcePrivilegesValidThrough({
+        membershipKind: 'regular',
+        sessionEndDate: '2026-12-31',
+        hasActiveSessionIcePrivilege: false,
+        onSessionRoster: false,
+        pendingRegistrationIceSessionEndDate: '2026-05-31',
+        today: '2026-12-19',
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('pendingRegistrationGrantsIcePrivileges', () => {
+  test('grants ice privileges for league play, basic ice, spare-only, and junior rec registrations', () => {
+    expect(
+      pendingRegistrationGrantsIcePrivileges({
+        membershipOption: 'regular',
+        icePrivilegesChoice: 'league_play',
+      }),
+    ).toBe(true);
+    expect(
+      pendingRegistrationGrantsIcePrivileges({
+        membershipOption: 'regular',
+        icePrivilegesChoice: 'basic_ice',
+      }),
+    ).toBe(true);
+    expect(
+      pendingRegistrationGrantsIcePrivileges({
+        membershipOption: 'regular_spare_only',
+        icePrivilegesChoice: 'none',
+      }),
+    ).toBe(true);
+    expect(
+      pendingRegistrationGrantsIcePrivileges({
+        membershipOption: 'junior_recreational',
+        icePrivilegesChoice: 'none',
+      }),
+    ).toBe(true);
+  });
+
+  test('does not grant ice privileges for social or membership-only registrations', () => {
+    expect(
+      pendingRegistrationGrantsIcePrivileges({
+        membershipOption: 'social',
+        icePrivilegesChoice: 'none',
+      }),
+    ).toBe(false);
+    expect(
+      pendingRegistrationGrantsIcePrivileges({
+        membershipOption: 'regular',
+        icePrivilegesChoice: 'none',
+      }),
+    ).toBe(false);
   });
 });
 

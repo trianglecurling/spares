@@ -120,10 +120,23 @@ export type MemberMembershipCardData = {
 
 export type PendingRegistrationMembershipGrant = {
   membershipOption: 'regular' | 'social' | 'regular_spare_only' | 'junior_recreational';
+  icePrivilegesChoice?: 'none' | 'basic_ice' | 'league_play';
   seasonId: number;
   seasonStartDate: string;
   seasonEndsAt: string;
+  sessionEndDate?: string | null;
 };
+
+export function pendingRegistrationGrantsIcePrivileges(
+  grant: Pick<PendingRegistrationMembershipGrant, 'membershipOption' | 'icePrivilegesChoice'> | null | undefined,
+): boolean {
+  if (!grant) return false;
+  if (grant.membershipOption === 'social') return false;
+  if (grant.membershipOption === 'regular_spare_only' || grant.membershipOption === 'junior_recreational') {
+    return true;
+  }
+  return grant.icePrivilegesChoice === 'basic_ice' || grant.icePrivilegesChoice === 'league_play';
+}
 
 function normalizeDateString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
@@ -229,20 +242,29 @@ export function resolveIcePrivilegesValidThrough(input: {
   sessionEndDate: string | null;
   hasActiveSessionIcePrivilege: boolean;
   onSessionRoster: boolean;
+  pendingRegistrationIceSessionEndDate?: string | null;
+  today?: string;
 }): string | null {
   if (input.membershipKind === 'social' || input.membershipKind === 'non_member') {
     return null;
   }
 
-  if (!input.sessionEndDate) {
-    return null;
+  const currentValidThrough =
+    input.sessionEndDate && (input.hasActiveSessionIcePrivilege || input.onSessionRoster)
+      ? input.sessionEndDate
+      : null;
+
+  const pendingThrough = normalizeDateString(input.pendingRegistrationIceSessionEndDate);
+  const validPendingThrough =
+    pendingThrough && (!input.today || !isExpiredDate(pendingThrough, input.today))
+      ? pendingThrough
+      : null;
+
+  if (currentValidThrough && validPendingThrough) {
+    return validPendingThrough > currentValidThrough ? validPendingThrough : currentValidThrough;
   }
 
-  if (!input.hasActiveSessionIcePrivilege && !input.onSessionRoster) {
-    return null;
-  }
-
-  return input.sessionEndDate;
+  return validPendingThrough ?? currentValidThrough;
 }
 
 /**
@@ -472,15 +494,21 @@ async function loadPendingRegistrationMembershipGrant(
   const rows = await db
     .select({
       membershipOption: schema.curlingRegistrations.membership_option,
+      icePrivilegesChoice: schema.curlingRegistrations.ice_privileges_choice,
       seasonId: schema.curlingSeasons.id,
       seasonStartDate: schema.curlingSeasons.start_date,
       seasonEndsAt: schema.curlingSeasons.end_date,
+      sessionEndDate: schema.curlingSessions.end_date,
       seasonMembershipId: schema.seasonMemberships.id,
     })
     .from(schema.curlingRegistrations)
     .innerJoin(
       schema.curlingSeasons,
       eq(schema.curlingRegistrations.season_id, schema.curlingSeasons.id),
+    )
+    .innerJoin(
+      schema.curlingSessions,
+      eq(schema.curlingRegistrations.session_id, schema.curlingSessions.id),
     )
     .leftJoin(
       schema.seasonMemberships,
@@ -492,7 +520,11 @@ async function loadPendingRegistrationMembershipGrant(
         inArray(schema.curlingRegistrations.status, [...UNPAID_MEMBERSHIP_REGISTRATION_STATUSES]),
       ),
     )
-    .orderBy(desc(schema.curlingSeasons.end_date), desc(schema.curlingRegistrations.id))
+    .orderBy(
+      desc(schema.curlingSessions.end_date),
+      desc(schema.curlingSeasons.end_date),
+      desc(schema.curlingRegistrations.id),
+    )
     .limit(10);
 
   for (const row of rows) {
@@ -501,6 +533,7 @@ async function loadPendingRegistrationMembershipGrant(
     const seasonEndsAt = normalizeDateString(row.seasonEndsAt);
     if (!seasonEndsAt) continue;
     const seasonStartDate = normalizeDateString(row.seasonStartDate);
+    const sessionEndDate = normalizeDateString(row.sessionEndDate);
     if (
       row.membershipOption !== 'regular' &&
       row.membershipOption !== 'social' &&
@@ -509,11 +542,17 @@ async function loadPendingRegistrationMembershipGrant(
     ) {
       continue;
     }
+    const icePrivilegesChoice =
+      row.icePrivilegesChoice === 'basic_ice' || row.icePrivilegesChoice === 'league_play'
+        ? row.icePrivilegesChoice
+        : 'none';
     return {
       membershipOption: row.membershipOption,
+      icePrivilegesChoice,
       seasonId: row.seasonId,
       seasonStartDate: seasonStartDate ?? seasonEndsAt,
       seasonEndsAt,
+      sessionEndDate,
     };
   }
   return null;
@@ -817,11 +856,18 @@ export async function getMemberMembershipCard(
     hasActiveSessionIcePrivilege = icePrivilege;
   }
 
+  const pendingRegistrationIceSessionEndDate =
+    pendingRegistrationPayment && pendingRegistrationGrantsIcePrivileges(pendingGrant)
+      ? (pendingGrant?.sessionEndDate ?? null)
+      : null;
+
   const icePrivilegesValidThrough = resolveIcePrivilegesValidThrough({
     membershipKind: membershipStatus.kind,
     sessionEndDate: session?.endDate ?? null,
     hasActiveSessionIcePrivilege,
     onSessionRoster,
+    pendingRegistrationIceSessionEndDate,
+    today,
   });
 
   const tenureSeasons: Array<{ seasonId: number; startDate: string | null }> = [

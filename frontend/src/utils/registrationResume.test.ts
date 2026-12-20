@@ -345,7 +345,7 @@ describe('registration resume targeting', () => {
     expect(shouldRecommendSaturdayInstructional('known_existing', 4)).toBe(false);
   });
 
-  test('membershipNeedsSabbaticalStep is true for sabbatical-only and eligible social membership', () => {
+  test('membershipNeedsSabbaticalStep is true for sabbatical-only, eligible social, and eligible regular with no ice privileges', () => {
     expect(membershipNeedsSabbaticalStep({ membershipOption: 'none' })).toBe(true);
     expect(
       membershipNeedsSabbaticalStep({ membershipOption: 'social', noMembershipEligible: true }),
@@ -356,6 +356,27 @@ describe('registration resume targeting', () => {
     expect(membershipNeedsSabbaticalStep({ membershipOption: 'social' })).toBe(false);
     expect(
       membershipNeedsSabbaticalStep({ membershipOption: 'regular', noMembershipEligible: true }),
+    ).toBe(false);
+    expect(
+      membershipNeedsSabbaticalStep({
+        membershipOption: 'regular',
+        icePrivilegesChoice: 'none',
+        noMembershipEligible: true,
+      }),
+    ).toBe(true);
+    expect(
+      membershipNeedsSabbaticalStep({
+        membershipOption: 'regular',
+        icePrivilegesChoice: 'none',
+        noMembershipEligible: false,
+      }),
+    ).toBe(false);
+    expect(
+      membershipNeedsSabbaticalStep({
+        membershipOption: 'regular',
+        icePrivilegesChoice: 'league_play',
+        noMembershipEligible: true,
+      }),
     ).toBe(false);
     expect(membershipNeedsSabbaticalStep({ membershipOption: 'junior_recreational' })).toBe(false);
   });

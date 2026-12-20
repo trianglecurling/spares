@@ -494,6 +494,12 @@ export async function putRegistrationLeaguePriorities(
     playInEntry,
   };
 
+  if (registration.ice_privileges_choice === 'none' && priorities.length > 0) {
+    throw new RegistrationLeagueSelectionValidationError({
+      icePrivileges: 'No ice privileges cannot include a league priority list.',
+    });
+  }
+
   if (registration.ice_privileges_choice === 'basic_ice') {
     const hasPaidLeague = priorities.some(
       (priority) => (context.leagues[priority.leagueId]?.registrationFeeMinor ?? 0) > 0,

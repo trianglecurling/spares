@@ -1162,6 +1162,9 @@ export default function RegistrationShellPage() {
     experienceChoice,
     experienceYearsNumeric,
   );
+  const alreadyHoldsRegularMembership =
+    membershipPayment?.existingSeasonMembership === 'regular' ||
+    membershipPayment?.hasLifetimeMembership === true;
   const icePrivilegesOptions = useMemo(
     () => [
       ...(specialLinkAllowLeagueRegistration
@@ -1187,10 +1190,20 @@ export default function RegistrationShellPage() {
       {
         value: 'none' as const,
         label: 'No ice privileges',
-        description: 'Full membership without on-ice access.',
+        description: alreadyHoldsRegularMembership
+          ? membershipPayment?.noMembershipEligible
+            ? 'Keep your membership without on-ice access this session. You can still take or extend sabbaticals on the next step.'
+            : 'Keep your membership without on-ice access this session.'
+          : 'Full membership without on-ice access.',
       },
     ],
-    [belowBasicIceExperience, recommendSaturdayInstructional, specialLinkAllowLeagueRegistration],
+    [
+      alreadyHoldsRegularMembership,
+      belowBasicIceExperience,
+      membershipPayment?.noMembershipEligible,
+      recommendSaturdayInstructional,
+      specialLinkAllowLeagueRegistration,
+    ],
   );
   const onlyNoIcePrivilegesChoice =
     icePrivilegesOptions.length === 1 && icePrivilegesOptions[0]?.value === 'none';
@@ -3578,13 +3591,35 @@ export default function RegistrationShellPage() {
     setLoading(true);
     setError('');
     try {
+      let updatedPayment: RegistrationMembershipPaymentPayload | null = membershipPayment;
       if (member && registrationId !== null) {
         const response = await api.patch(`/registration/drafts/${registrationId}/ice-privileges`, { choice });
-        setMembershipPayment(response.data as RegistrationMembershipPaymentPayload);
+        updatedPayment = response.data as RegistrationMembershipPaymentPayload;
+        setMembershipPayment(updatedPayment);
       }
       setIcePrivilegesChoice(choice);
       setBasicIcePrivileges(choice === 'basic_ice');
-      if (choice === 'none' || specialLinkSkipsLeagueSelection(specialLinkAllowLeagueRegistration)) {
+      if (choice === 'none') {
+        setNoIceConfirm(false);
+        const goToSabbaticalStep =
+          !specialLinkSkipsLeagueSelection(specialLinkAllowLeagueRegistration) &&
+          membershipNeedsSabbaticalStep({
+            membershipOption: updatedPayment?.selection.membershipOption ?? 'regular',
+            icePrivilegesChoice: 'none',
+            noMembershipEligible: updatedPayment?.noMembershipEligible,
+          });
+        if (goToSabbaticalStep) {
+          navigate('/registration/league-priority');
+          return;
+        }
+        if (!member) {
+          guestLeagueSelectionRef.current = { desiredLeagueCount: 0, priorities: [] };
+          persistGuestDraft('review', { icePrivilegesChoice: choice, basicIcePrivileges: false });
+        }
+        navigate('/registration/review');
+        return;
+      }
+      if (specialLinkSkipsLeagueSelection(specialLinkAllowLeagueRegistration)) {
         setNoIceConfirm(false);
         if (!member) {
           guestLeagueSelectionRef.current = { desiredLeagueCount: 0, priorities: [] };
@@ -4043,9 +4078,11 @@ export default function RegistrationShellPage() {
               : membershipChoice === 'social'
                 ? 'social'
                 : null);
+        const iceChoice = membershipPayment?.icePrivilegesChoice ?? icePrivilegesChoice;
         if (
           membershipNeedsSabbaticalStep({
             membershipOption,
+            icePrivilegesChoice: iceChoice,
             noMembershipEligible: membershipPayment?.noMembershipEligible,
           })
         ) {
@@ -4057,7 +4094,6 @@ export default function RegistrationShellPage() {
         if (membershipSkipsLeaguePlay(membershipOption)) {
           return { label: 'Back', onClick: () => navigateRegistrationBack('/registration/membership') };
         }
-        const iceChoice = membershipPayment?.icePrivilegesChoice ?? icePrivilegesChoice;
         if (
           (iceChoice === 'none' && membershipOption !== 'none') ||
           specialLinkSkipsLeagueSelection(specialLinkAllowLeagueRegistration)
@@ -5398,7 +5434,7 @@ export default function RegistrationShellPage() {
                     setError('Choose an ice privileges option.');
                     return;
                   }
-                  if (icePrivilegesChoice === 'none') {
+                  if (icePrivilegesChoice === 'none' && !alreadyHoldsRegularMembership) {
                     setError('');
                     setNoIceConfirm(true);
                     return;
@@ -5462,7 +5498,8 @@ export default function RegistrationShellPage() {
       membershipPayment?.selection.membershipOption === 'none' ||
       membershipPayment?.selection.membershipOption === 'social' ||
       membershipChoice === 'none' ||
-      membershipChoice === 'social';
+      membershipChoice === 'social' ||
+      (membershipPayment?.icePrivilegesChoice ?? icePrivilegesChoice) === 'none';
     content = (
       <RegistrationCard>
         <RegistrationFlowHeader />

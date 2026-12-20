@@ -152,10 +152,16 @@ export function resumePointerMatchesGuestDraft(
 
 export function membershipNeedsSabbaticalStep(input: {
   membershipOption: RegistrationMembershipPaymentResumeShape['selection']['membershipOption'] | null | undefined;
+  icePrivilegesChoice?: RegistrationMembershipPaymentResumeShape['icePrivilegesChoice'] | null;
   noMembershipEligible?: boolean;
 }): boolean {
   if (input.membershipOption === 'none') return true;
-  return input.membershipOption === 'social' && input.noMembershipEligible === true;
+  if (input.membershipOption === 'social' && input.noMembershipEligible === true) return true;
+  return (
+    input.membershipOption === 'regular' &&
+    input.icePrivilegesChoice === 'none' &&
+    input.noMembershipEligible === true
+  );
 }
 
 /** Social and Junior Recreational skip discounts, experience, ice privileges, and league selection. */

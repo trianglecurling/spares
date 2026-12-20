@@ -531,15 +531,16 @@ function LeaguePriorityEditModal({ registrationId, isOpen, onClose, onSaved, fin
     }
   };
 
+  const sabbaticalOnly =
+    membership?.selection.membershipOption === 'none' ||
+    membership?.selection.membershipOption === 'social' ||
+    membership?.icePrivilegesChoice === 'none';
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={
-        membership?.selection.membershipOption === 'none' || membership?.selection.membershipOption === 'social'
-          ? 'Edit sabbaticals'
-          : 'Edit league priorities'
-      }
+      title={sabbaticalOnly ? 'Edit sabbaticals' : 'Edit league priorities'}
       size="lg"
       verticalAlign="start"
     >
@@ -554,15 +555,11 @@ function LeaguePriorityEditModal({ registrationId, isOpen, onClose, onSaved, fin
             saving={saving}
             continueLabel={saving ? 'Saving…' : 'Save changes'}
             restrictToFreeLeagues={
-              membership?.selection.membershipOption !== 'none' &&
-              membership?.selection.membershipOption !== 'social' &&
+              !sabbaticalOnly &&
               (membership?.icePrivilegesChoice === 'basic_ice' ||
                 membership?.selection.membershipOption === 'regular_spare_only')
             }
-            sabbaticalOnly={
-              membership?.selection.membershipOption === 'none' ||
-              membership?.selection.membershipOption === 'social'
-            }
+            sabbaticalOnly={sabbaticalOnly}
             registrationState={leaguePayload?.registrationState ?? windowState?.state}
             discountClaims={{
               studentDiscountClaimed: membership?.selection.studentDiscountClaimed ?? false,

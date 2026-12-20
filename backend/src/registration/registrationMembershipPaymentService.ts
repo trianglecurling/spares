@@ -1745,6 +1745,8 @@ export async function updateIcePrivileges(registrationId: number, actor: Member,
   }
 
   const membershipOption: CurlingMembershipOptionSqlite = input.choice === 'basic_ice' ? 'regular_spare_only' : 'regular';
+  const contextForNonPlaying =
+    input.choice === 'none' ? await buildRegistrationContextForDraft(registrationId) : undefined;
   const { db, schema } = getDrizzleDb();
   await db.transaction(async (tx) => {
     await tx
@@ -1752,11 +1754,51 @@ export async function updateIcePrivileges(registrationId: number, actor: Member,
       .set({
         membership_option: membershipOption,
         ice_privileges_choice: input.choice,
+        ...(input.choice === 'none'
+          ? {
+              desired_league_count: null,
+              basic_ice_fallback_interest: null,
+              tuesday_backup_waitlist_id: null,
+            }
+          : {}),
         updated_at: sql`CURRENT_TIMESTAMP`,
       })
       .where(eq(schema.curlingRegistrations.id, registrationId));
     if (input.choice === 'none') {
-      await tx.delete(schema.registrationSelections).where(eq(schema.registrationSelections.registration_id, registrationId));
+      await tx
+        .delete(schema.registrationLeaguePriorities)
+        .where(eq(schema.registrationLeaguePriorities.registration_id, registrationId));
+      if (contextForNonPlaying && canChooseNoMembership(contextForNonPlaying)) {
+        await tx
+          .delete(schema.registrationSelections)
+          .where(
+            and(
+              eq(schema.registrationSelections.registration_id, registrationId),
+              inArray(schema.registrationSelections.selection_type, ['spare_only', 'junior_recreational']),
+            ),
+          );
+      } else {
+        await tx
+          .delete(schema.registrationSelections)
+          .where(eq(schema.registrationSelections.registration_id, registrationId));
+        if (contextForNonPlaying) {
+          const dropLeagues = listLeaguesRequiringPriorSessionDecision(contextForNonPlaying);
+          if (dropLeagues.length > 0) {
+            await tx.insert(schema.registrationSelections).values(
+              dropLeagues.map((league) => ({
+                registration_id: registrationId,
+                league_id: league.id,
+                selection_type: 'drop' as const,
+                is_temporary_sabbatical_fill: 0,
+                status: 'dropped' as const,
+                fee_amount_minor_snapshot: 0,
+                discount_amount_minor_snapshot: 0,
+                updated_at: sql`CURRENT_TIMESTAMP`,
+              })),
+            );
+          }
+        }
+      }
     }
   });
   return getRegistrationMembershipPaymentPayload(registrationId, actor);
