@@ -13,6 +13,7 @@ import {
   type WebhookPayloadFormat,
 } from './webhookEvents.js';
 import { buildSlackWebhookPayload } from './webhookSlackFormat.js';
+import { buildSlackTextPayload, renderSlackTextTemplate } from './webhookSlackTemplate.js';
 
 export const WEBHOOK_API_VERSION = '1';
 export const WEBHOOK_DELIVERY_TIMEOUT_MS = 10_000;
@@ -354,6 +355,7 @@ export async function buildEventCreatedWebhookData(eventId: number): Promise<Rec
     eventId: event.id,
     eventTitle: event.title,
     eventSlug: event.slug,
+    eventUrl: `${config.frontendUrl.replace(/\/$/, '')}/events/${encodeURIComponent(event.slug)}`,
     published: event.published === 1,
     visibility: event.visibility,
     calendarTypeIds: parseCalendarTypeIds(event.calendarTypeIds),
@@ -480,6 +482,7 @@ export function buildSampleWebhookData(eventType: WebhookEventType): Record<stri
         eventId: 0,
         eventTitle: 'Sample event',
         eventSlug: 'sample-event',
+        eventUrl: 'https://trianglecurling.com/events/sample-event',
         published: false,
         visibility: 'public',
         calendarTypeIds: ['bonspiel'],
@@ -542,16 +545,22 @@ type WebhookRow = {
   secret: string;
   enabled: number;
   payload_format: string;
+  slack_text_template: string | null;
 };
 
-function buildDeliveryBody(
+export function buildWebhookDeliveryBody(
   payloadFormat: WebhookPayloadFormat,
   deliveryId: string,
   eventType: WebhookEventType,
   data: Record<string, unknown>,
+  slackTextTemplate?: string | null,
 ): string {
   if (payloadFormat === 'slack') {
-    return safeJsonStringify(buildSlackWebhookPayload(eventType, data));
+    const template = slackTextTemplate?.trim();
+    const text = template
+      ? renderSlackTextTemplate(template, data)
+      : buildSlackWebhookPayload(eventType, data).text;
+    return safeJsonStringify(buildSlackTextPayload(text));
   }
   return safeJsonStringify(buildEnvelope(deliveryId, eventType, data));
 }
@@ -564,7 +573,13 @@ async function deliverWebhook(
   const { db, schema } = getDrizzleDb();
   const deliveryId = crypto.randomUUID();
   const payloadFormat = normalizeWebhookPayloadFormat(webhook.payload_format);
-  const body = buildDeliveryBody(payloadFormat, deliveryId, eventType, data);
+  const body = buildWebhookDeliveryBody(
+    payloadFormat,
+    deliveryId,
+    eventType,
+    data,
+    webhook.slack_text_template,
+  );
   const signature = signPayload(webhook.secret, body);
 
   let responseStatus: number | null = null;
@@ -630,6 +645,7 @@ export async function dispatchWebhookEvent(
         secret: schema.webhooks.secret,
         enabled: schema.webhooks.enabled,
         payload_format: schema.webhooks.payload_format,
+        slack_text_template: schema.webhooks.slack_text_template,
       })
       .from(schema.webhooks)
       .where(and(eq(schema.webhooks.event_type, eventType), eq(schema.webhooks.enabled, 1)))) as WebhookRow[];
@@ -654,6 +670,7 @@ export async function sendTestWebhook(webhookId: number): Promise<{
       secret: schema.webhooks.secret,
       enabled: schema.webhooks.enabled,
       payload_format: schema.webhooks.payload_format,
+      slack_text_template: schema.webhooks.slack_text_template,
     })
     .from(schema.webhooks)
     .where(eq(schema.webhooks.id, webhookId))

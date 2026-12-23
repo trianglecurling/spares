@@ -736,6 +736,13 @@
       "when": 1789104600000,
       "tag": "0105_add_webhooks_payload_format",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1789191000000,
+      "tag": "0106_add_webhooks_slack_text_template",
+      "breakpoints": true
     }
   ]
 }

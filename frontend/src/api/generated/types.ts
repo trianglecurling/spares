@@ -24108,6 +24108,7 @@ export interface paths {
                         eventType: string;
                         destinationUrl: string;
                         payloadFormat?: string;
+                        slackTextTemplate?: string | null;
                         description?: string | null;
                         enabled?: boolean;
                     };
@@ -24176,6 +24177,7 @@ export interface paths {
                         eventType?: string;
                         destinationUrl?: string;
                         payloadFormat?: string;
+                        slackTextTemplate?: string | null;
                         description?: string | null;
                         enabled?: boolean;
                     };

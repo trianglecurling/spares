@@ -36359,6 +36359,10 @@
                   "payloadFormat": {
                     "type": "string"
                   },
+                  "slackTextTemplate": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "description": {
                     "type": "string",
                     "nullable": true
@@ -36403,6 +36407,10 @@
                   },
                   "payloadFormat": {
                     "type": "string"
+                  },
+                  "slackTextTemplate": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "description": {
                     "type": "string",

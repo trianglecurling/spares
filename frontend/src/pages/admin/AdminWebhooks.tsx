@@ -19,9 +19,10 @@ type WebhookEventRegistryEntry = {
   eventType: string;
   label: string;
   description: string;
+  templateVariables?: string[];
 };
 
-type WebhookPayloadFormat = 'generic' | 'slack';
+type WebhookPayloadFormat = 'json' | 'slack';
 
 type WebhookSummary = {
   id: number;
@@ -30,6 +31,7 @@ type WebhookSummary = {
   destinationUrl: string;
   payloadFormat: WebhookPayloadFormat;
   payloadFormatLabel: string;
+  slackTextTemplate: string | null;
   secret?: string;
   enabled: boolean;
   description: string | null;
@@ -39,7 +41,7 @@ type WebhookSummary = {
 };
 
 const PAYLOAD_FORMAT_OPTIONS: ChoiceOption<WebhookPayloadFormat>[] = [
-  { value: 'generic', label: 'Generic JSON' },
+  { value: 'json', label: 'JSON' },
   { value: 'slack', label: 'Slack' },
 ];
 
@@ -52,7 +54,18 @@ function isSlackIncomingWebhookUrl(url: string): boolean {
 }
 
 function payloadFormatLabel(format: string | null | undefined): string {
-  return format === 'slack' ? 'Slack' : 'Generic JSON';
+  return format === 'slack' ? 'Slack' : 'JSON';
+}
+
+function normalizePayloadFormat(format: string | null | undefined): WebhookPayloadFormat {
+  return format === 'slack' ? 'slack' : 'json';
+}
+
+function templateVariableHint(variables: string[] | undefined): string {
+  if (!variables || variables.length === 0) {
+    return 'Use {{variable}} placeholders from the selected event.';
+  }
+  return `Available variables: ${variables.map((name) => `{{${name}}}`).join(', ')}`;
 }
 
 type WebhooksListResponse = {
@@ -124,16 +137,22 @@ export default function AdminWebhooks() {
   const eventFieldId = useId();
   const destinationUrlFieldId = useId();
   const payloadFormatFieldId = useId();
-  const selectedPayloadFormatFieldId = useId();
+  const slackTemplateFieldId = useId();
+  const editEventFieldId = useId();
+  const editDestinationUrlFieldId = useId();
+  const editPayloadFormatFieldId = useId();
+  const editSlackTemplateFieldId = useId();
+  const editDescriptionFieldId = useId();
   const descriptionFieldId = useId();
 
   const [loading, setLoading] = useState(true);
   const [loadingDeliveries, setLoadingDeliveries] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [updatingFormat, setUpdatingFormat] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [testing, setTesting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
   const [payloadModalDelivery, setPayloadModalDelivery] = useState<WebhookDeliverySummary | null>(null);
 
   const [eventRegistry, setEventRegistry] = useState<WebhookEventRegistryEntry[]>([]);
@@ -144,10 +163,18 @@ export default function AdminWebhooks() {
 
   const [eventType, setEventType] = useState('');
   const [destinationUrl, setDestinationUrl] = useState('');
-  const [payloadFormat, setPayloadFormat] = useState<WebhookPayloadFormat>('generic');
+  const [payloadFormat, setPayloadFormat] = useState<WebhookPayloadFormat>('json');
   const [payloadFormatTouched, setPayloadFormatTouched] = useState(false);
+  const [slackTextTemplate, setSlackTextTemplate] = useState('');
   const [description, setDescription] = useState('');
   const [enabled, setEnabled] = useState(true);
+
+  const [editEventType, setEditEventType] = useState('');
+  const [editDestinationUrl, setEditDestinationUrl] = useState('');
+  const [editPayloadFormat, setEditPayloadFormat] = useState<WebhookPayloadFormat>('json');
+  const [editSlackTextTemplate, setEditSlackTextTemplate] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editEnabled, setEditEnabled] = useState(true);
 
   const eventOptions = useMemo<ChoiceOption<string>[]>(
     () => eventRegistry.map((entry) => ({ value: entry.eventType, label: entry.label })),
@@ -161,8 +188,9 @@ export default function AdminWebhooks() {
 
   const resetCreateForm = () => {
     setDestinationUrl('');
-    setPayloadFormat('generic');
+    setPayloadFormat('json');
     setPayloadFormatTouched(false);
+    setSlackTextTemplate('');
     setDescription('');
     setEnabled(true);
     setCreatedSecret(null);
@@ -195,8 +223,9 @@ export default function AdminWebhooks() {
       setWebhooks(
         webhooksRes.data.webhooks.map((webhook) => ({
           ...webhook,
-          payloadFormat: webhook.payloadFormat === 'slack' ? 'slack' : 'generic',
+          payloadFormat: normalizePayloadFormat(webhook.payloadFormat),
           payloadFormatLabel: webhook.payloadFormatLabel || payloadFormatLabel(webhook.payloadFormat),
+          slackTextTemplate: webhook.slackTextTemplate ?? null,
         }))
       );
       if (webhooksRes.data.webhooks.length === 0) {
@@ -258,6 +287,7 @@ export default function AdminWebhooks() {
         eventType,
         destinationUrl: destinationUrl.trim(),
         payloadFormat,
+        slackTextTemplate: payloadFormat === 'slack' ? slackTextTemplate.trim() || null : null,
         description: description.trim() || null,
         enabled,
       });
@@ -275,21 +305,50 @@ export default function AdminWebhooks() {
   const handleDestinationUrlChange = (nextUrl: string) => {
     setDestinationUrl(nextUrl);
     if (!payloadFormatTouched) {
-      setPayloadFormat(isSlackIncomingWebhookUrl(nextUrl.trim()) ? 'slack' : 'generic');
+      setPayloadFormat(isSlackIncomingWebhookUrl(nextUrl.trim()) ? 'slack' : 'json');
     }
   };
 
-  const handleChangePayloadFormat = async (webhook: WebhookSummary, nextFormat: WebhookPayloadFormat) => {
-    if (nextFormat === webhook.payloadFormat) return;
-    setUpdatingFormat(true);
+  const openEditModal = (webhook: WebhookSummary) => {
+    setEditEventType(webhook.eventType);
+    setEditDestinationUrl(webhook.destinationUrl);
+    setEditPayloadFormat(normalizePayloadFormat(webhook.payloadFormat));
+    setEditSlackTextTemplate(webhook.slackTextTemplate ?? '');
+    setEditDescription(webhook.description ?? '');
+    setEditEnabled(webhook.enabled);
+    setEditModalOpen(true);
+  };
+
+  const closeEditModal = () => {
+    if (savingEdit) return;
+    setEditModalOpen(false);
+  };
+
+  const handleEdit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedWebhook) return;
+    if (!editEventType || !editDestinationUrl.trim()) {
+      showAlert('Event and destination URL are required.', 'error');
+      return;
+    }
+
+    setSavingEdit(true);
     try {
-      await api.patch(`/webhooks/${webhook.id}`, { payloadFormat: nextFormat });
-      showAlert('Webhook format updated.', 'success');
+      await api.patch(`/webhooks/${selectedWebhook.id}`, {
+        eventType: editEventType,
+        destinationUrl: editDestinationUrl.trim(),
+        payloadFormat: editPayloadFormat,
+        slackTextTemplate: editPayloadFormat === 'slack' ? editSlackTextTemplate.trim() || null : null,
+        description: editDescription.trim() || null,
+        enabled: editEnabled,
+      });
+      showAlert('Webhook updated.', 'success');
+      setEditModalOpen(false);
       await loadWebhooks();
     } catch (error) {
-      showAlert(formatApiError(error, 'Failed to update webhook format'), 'error');
+      showAlert(formatApiError(error, 'Failed to update webhook'), 'error');
     } finally {
-      setUpdatingFormat(false);
+      setSavingEdit(false);
     }
   };
 
@@ -426,8 +485,11 @@ export default function AdminWebhooks() {
     []
   );
 
-  const selectedEventDescription =
-    eventRegistry.find((entry) => entry.eventType === eventType)?.description ?? null;
+  const selectedEvent = eventRegistry.find((entry) => entry.eventType === eventType) ?? null;
+  const selectedEventDescription = selectedEvent?.description ?? null;
+  const selectedTemplateVariables = selectedEvent?.templateVariables;
+  const editSelectedEvent = eventRegistry.find((entry) => entry.eventType === editEventType) ?? null;
+  const editTemplateVariables = editSelectedEvent?.templateVariables;
 
   return (
     <>
@@ -481,28 +543,18 @@ export default function AdminWebhooks() {
                     {selectedWebhook.description ? (
                       <p className="app-section-subtitle mt-2">{selectedWebhook.description}</p>
                     ) : null}
-                    <div className="mt-4 max-w-md">
-                      <FormField
-                        label="Format"
-                        htmlFor={selectedPayloadFormatFieldId}
-                        helperText="Generic JSON sends the signed Broomstack event payload. Slack sends a channel message with a text summary."
-                      >
-                        <ChoiceInput
-                          inputId={selectedPayloadFormatFieldId}
-                          ariaLabel="Webhook format"
-                          value={selectedWebhook.payloadFormat || 'generic'}
-                          onChange={(next) => {
-                            if (next == null || Array.isArray(next)) return;
-                            void handleChangePayloadFormat(selectedWebhook, next);
-                          }}
-                          options={PAYLOAD_FORMAT_OPTIONS}
-                          listboxLabel="Format"
-                          disabled={updatingFormat}
-                        />
-                      </FormField>
-                    </div>
+                    <p className="app-section-subtitle mt-2">
+                      Format: {selectedWebhook.payloadFormatLabel || payloadFormatLabel(selectedWebhook.payloadFormat)}
+                    </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => openEditModal(selectedWebhook)}
+                    >
+                      Edit
+                    </Button>
                     <Button
                       type="button"
                       variant="secondary"
@@ -619,7 +671,7 @@ export default function AdminWebhooks() {
                 label="Format"
                 htmlFor={payloadFormatFieldId}
                 required
-                helperText="Generic JSON sends the signed Broomstack event payload. Slack sends a channel message with a text summary."
+                helperText="JSON sends the signed Broomstack event payload. Slack sends a channel message."
               >
                 <ChoiceInput
                   inputId={payloadFormatFieldId}
@@ -634,6 +686,22 @@ export default function AdminWebhooks() {
                   listboxLabel="Format"
                 />
               </FormField>
+              {payloadFormat === 'slack' ? (
+                <FormField
+                  label="Slack message template"
+                  htmlFor={slackTemplateFieldId}
+                  helperText={`${templateVariableHint(selectedTemplateVariables)} Leave blank to use the default summary. Slack mrkdwn is supported.`}
+                >
+                  <textarea
+                    id={slackTemplateFieldId}
+                    className="app-input"
+                    rows={8}
+                    value={slackTextTemplate}
+                    onChange={(e) => setSlackTextTemplate(e.target.value)}
+                    placeholder="*New event:* {{eventTitle}}"
+                  />
+                </FormField>
+              ) : null}
               <FormField label="Description" htmlFor={descriptionFieldId}>
                 <input
                   id={descriptionFieldId}
@@ -656,6 +724,97 @@ export default function AdminWebhooks() {
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={editModalOpen}
+        onClose={closeEditModal}
+        title="Edit webhook"
+        size="lg"
+        verticalAlign="start"
+      >
+        <form onSubmit={handleEdit} className="space-y-4">
+          <FormSection title="Webhook settings">
+            <FormField label="Event" htmlFor={editEventFieldId} required>
+              <ChoiceInput
+                inputId={editEventFieldId}
+                ariaLabel="Webhook event"
+                value={editEventType || null}
+                onChange={(next) => setEditEventType(next == null || Array.isArray(next) ? '' : next)}
+                options={eventOptions}
+                placeholder="Select an event"
+                listboxLabel="Event"
+              />
+            </FormField>
+            {editSelectedEvent?.description ? (
+              <p className="app-section-subtitle">{editSelectedEvent.description}</p>
+            ) : null}
+            <FormField label="Destination URL" htmlFor={editDestinationUrlFieldId} required>
+              <input
+                id={editDestinationUrlFieldId}
+                type="url"
+                className="app-input"
+                value={editDestinationUrl}
+                onChange={(e) => setEditDestinationUrl(e.target.value)}
+                placeholder="https://hooks.slack.com/services/..."
+                required
+              />
+            </FormField>
+            <FormField
+              label="Format"
+              htmlFor={editPayloadFormatFieldId}
+              required
+              helperText="JSON sends the signed Broomstack event payload. Slack sends a channel message."
+            >
+              <ChoiceInput
+                inputId={editPayloadFormatFieldId}
+                ariaLabel="Webhook format"
+                value={editPayloadFormat}
+                onChange={(next) => {
+                  if (next == null || Array.isArray(next)) return;
+                  setEditPayloadFormat(next);
+                }}
+                options={PAYLOAD_FORMAT_OPTIONS}
+                listboxLabel="Format"
+              />
+            </FormField>
+            {editPayloadFormat === 'slack' ? (
+              <FormField
+                label="Slack message template"
+                htmlFor={editSlackTemplateFieldId}
+                helperText={`${templateVariableHint(editTemplateVariables)} Leave blank to use the default summary. Slack mrkdwn is supported.`}
+              >
+                <textarea
+                  id={editSlackTemplateFieldId}
+                  className="app-input"
+                  rows={8}
+                  value={editSlackTextTemplate}
+                  onChange={(e) => setEditSlackTextTemplate(e.target.value)}
+                  placeholder="*New event:* {{eventTitle}}"
+                />
+              </FormField>
+            ) : null}
+            <FormField label="Description" htmlFor={editDescriptionFieldId}>
+              <input
+                id={editDescriptionFieldId}
+                type="text"
+                className="app-input"
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                placeholder="Optional note for admins"
+              />
+            </FormField>
+            <FormCheckbox label="Enabled" checked={editEnabled} onChange={setEditEnabled} />
+          </FormSection>
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={savingEdit}>
+              {savingEdit ? 'Saving...' : 'Save webhook'}
+            </Button>
+            <Button type="button" variant="secondary" onClick={closeEditModal} disabled={savingEdit}>
+              Cancel
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <Modal

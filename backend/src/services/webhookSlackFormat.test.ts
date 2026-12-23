@@ -12,8 +12,6 @@ describe('buildSlackWebhookPayload', () => {
     ] as const) {
       const payload = buildSlackWebhookPayload(eventType, buildSampleWebhookData(eventType));
       expect(payload.text.length).toBeGreaterThan(0);
-      expect(payload.blocks).toHaveLength(1);
-      expect(payload.blocks[0]?.text.text.length).toBeGreaterThan(0);
     }
   });
 
@@ -21,10 +19,10 @@ describe('buildSlackWebhookPayload', () => {
     const payload = buildSlackWebhookPayload('event.created', buildSampleWebhookData('event.created'));
     expect(payload.text).toContain('Event created: Sample event');
     expect(payload.text).toContain('Sample Member');
-    expect(payload.blocks[0]?.text.text).toContain('member@example.com');
-    expect(payload.blocks[0]?.text.text).toContain('Registration start');
-    expect(payload.blocks[0]?.text.text).toContain('Registration cutoff');
-    expect(payload.blocks[0]?.text.text).toContain('Cancellation cutoff');
+    expect(payload.text).toContain('member@example.com');
+    expect(payload.text).toContain('Registration start');
+    expect(payload.text).toContain('Registration cutoff');
+    expect(payload.text).toContain('Cancellation cutoff');
   });
 
   test('escapes Slack mrkdwn control characters', () => {

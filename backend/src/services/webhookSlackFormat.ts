@@ -2,13 +2,6 @@ import type { WebhookEventType } from './webhookEvents.js';
 
 export type SlackWebhookPayload = {
   text: string;
-  blocks: Array<{
-    type: 'section';
-    text: {
-      type: 'mrkdwn';
-      text: string;
-    };
-  }>;
 };
 
 function asString(value: unknown): string | null {
@@ -188,15 +181,6 @@ export function buildSlackWebhookPayload(
   }
 
   return {
-    text: formatted.text,
-    blocks: [
-      {
-        type: 'section',
-        text: {
-          type: 'mrkdwn',
-          text: formatted.lines.join('\n'),
-        },
-      },
-    ],
+    text: formatted.lines.join('\n'),
   };
 }

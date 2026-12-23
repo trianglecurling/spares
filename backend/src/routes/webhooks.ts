@@ -25,6 +25,7 @@ const createWebhookBodySchema = z.object({
   eventType: z.string().trim().min(1),
   destinationUrl: z.string().trim().url(),
   payloadFormat: z.string().trim().min(1).optional(),
+  slackTextTemplate: z.string().max(10000).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
   enabled: z.boolean().optional(),
 });
@@ -33,6 +34,7 @@ const updateWebhookBodySchema = z.object({
   eventType: z.string().trim().min(1).optional(),
   destinationUrl: z.string().trim().url().optional(),
   payloadFormat: z.string().trim().min(1).optional(),
+  slackTextTemplate: z.string().max(10000).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
   enabled: z.boolean().optional(),
 });
@@ -74,6 +76,7 @@ function mapWebhookRow(row: {
   secret: string;
   enabled: number;
   payload_format?: string | null;
+  slack_text_template?: string | null;
   description: string | null;
   created_by_member_id: number | null;
   created_at: string | Date;
@@ -87,6 +90,7 @@ function mapWebhookRow(row: {
     destinationUrl: row.destination_url,
     payloadFormat,
     payloadFormatLabel: getWebhookPayloadFormatLabel(payloadFormat),
+    slackTextTemplate: row.slack_text_template ?? null,
     ...(options?.includeSecret ? { secret: row.secret } : {}),
     enabled: row.enabled === 1,
     description: row.description,
@@ -150,6 +154,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
             eventType: { type: 'string' },
             destinationUrl: { type: 'string' },
             payloadFormat: { type: 'string' },
+            slackTextTemplate: { type: 'string', nullable: true },
             description: { type: 'string', nullable: true },
             enabled: { type: 'boolean' },
           },
@@ -194,6 +199,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
           secret,
           enabled: body.enabled === false ? 0 : 1,
           payload_format: normalizeWebhookPayloadFormat(body.payloadFormat),
+          slack_text_template: body.slackTextTemplate?.trim() ? body.slackTextTemplate : null,
           description: body.description ?? null,
           created_by_member_id: request.member?.id ?? null,
         })
@@ -225,6 +231,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
             eventType: { type: 'string' },
             destinationUrl: { type: 'string' },
             payloadFormat: { type: 'string' },
+            slackTextTemplate: { type: 'string', nullable: true },
             description: { type: 'string', nullable: true },
             enabled: { type: 'boolean' },
           },
@@ -277,6 +284,9 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
       if (body.eventType !== undefined) updates.event_type = body.eventType;
       if (body.destinationUrl !== undefined) updates.destination_url = body.destinationUrl;
       if (body.payloadFormat !== undefined) updates.payload_format = normalizeWebhookPayloadFormat(body.payloadFormat);
+      if (body.slackTextTemplate !== undefined) {
+        updates.slack_text_template = body.slackTextTemplate?.trim() ? body.slackTextTemplate : null;
+      }
       if (body.description !== undefined) updates.description = body.description;
       if (body.enabled !== undefined) updates.enabled = body.enabled ? 1 : 0;
 

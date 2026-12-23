@@ -24,6 +24,7 @@ describe('webhook event registry', () => {
       registrationStart: '2026-08-01T13:00:00.000Z',
       registrationCutoff: '2026-09-10T03:59:00.000Z',
       cancellationCutoff: '2026-09-08T03:59:00.000Z',
+      eventUrl: 'https://trianglecurling.com/events/sample-event',
       createdByName: 'Sample Member',
       createdByEmail: 'member@example.com',
     });
