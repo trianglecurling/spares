@@ -23,7 +23,11 @@ import { loadMemberParentAssociationOptIns, saveMemberParentAssociationOptIns } 
 import { paymentDetailsUrl } from '../utils/paymentDetailsUrl.js';
 import { evaluateRegistrationDraft } from './evaluateRegistrationDraft.js';
 import { defaultSabbaticalDurationLimitYears } from './sabbaticalDurationLimit.js';
-import { effectiveExperienceYears, isJuniorRecreationalEligible } from './registrationAgeExperience.js';
+import {
+  effectiveExperienceYears,
+  experienceAllowsBasicIcePrivileges,
+  isJuniorRecreationalEligible,
+} from './registrationAgeExperience.js';
 import { memberExperienceBaselinesFromRow, type MemberExperienceBaselines } from './curlingExperienceYears.js';
 import { effectiveLeagueRegistrationFeeMinor } from './registrationConfigValidation.js';
 import {
@@ -1442,7 +1446,11 @@ export async function getGuestMembershipPaymentPreview(input: GuestMembershipPay
 
   return {
     selection: membershipPaymentFieldsFromRegistrationRow(guestSyntheticSourceRow(input)),
-    icePrivilegesChoice: input.basicIcePrivileges ? 'basic_ice' : 'none',
+    icePrivilegesChoice: input.basicIcePrivileges
+      ? 'basic_ice'
+      : experienceAllowsBasicIcePrivileges(input.experienceType, input.experienceSelfReportedYears)
+        ? 'none'
+        : 'league_play',
     isFirstSessionOfSeason: context.isFirstSessionOfSeason,
     knownExperienceYears: effectiveExperienceYears(context),
     spareOnlyIcePrivilegeFeeMinor: context.priceConfig.spareOnlyIcePrivilegeFeeMinor,

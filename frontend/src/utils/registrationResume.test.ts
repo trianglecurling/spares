@@ -5,6 +5,7 @@ import {
   isDraftRegistrationResumeStatus,
   guestApiMembershipChoice,
   membershipNeedsSabbaticalStep,
+  registrationLeagueStepIsSabbaticalOnly,
   membershipSkipsLeaguePlay,
   specialLinkSkipsLeagueSelection,
   registrationSkipsLeagueSelection,
@@ -323,6 +324,59 @@ describe('registration resume targeting', () => {
         icePrivilegesChoice: 'none',
       }),
     ).toBe('review');
+  });
+
+  test('guest preview ice none does not hide league play for new curlers', () => {
+    expect(
+      registrationLeagueStepIsSabbaticalOnly({
+        membershipOption: 'regular',
+        membershipChoice: 'regular',
+        localIcePrivilegesChoice: 'league_play',
+        paymentIcePrivilegesChoice: 'none',
+        skipsIcePrivileges: true,
+        isGuestLocal: true,
+      }),
+    ).toBe(false);
+    expect(
+      registrationLeagueStepIsSabbaticalOnly({
+        membershipOption: 'regular',
+        membershipChoice: 'regular',
+        localIcePrivilegesChoice: null,
+        paymentIcePrivilegesChoice: 'none',
+        skipsIcePrivileges: true,
+        isGuestLocal: true,
+      }),
+    ).toBe(false);
+    expect(
+      registrationLeagueStepIsSabbaticalOnly({
+        membershipOption: 'regular',
+        membershipChoice: 'regular',
+        localIcePrivilegesChoice: 'league_play',
+        paymentIcePrivilegesChoice: 'none',
+        skipsIcePrivileges: false,
+        isGuestLocal: true,
+      }),
+    ).toBe(false);
+    expect(
+      registrationLeagueStepIsSabbaticalOnly({
+        membershipOption: 'regular',
+        membershipChoice: 'regular',
+        localIcePrivilegesChoice: 'none',
+        paymentIcePrivilegesChoice: 'none',
+        skipsIcePrivileges: false,
+        isGuestLocal: true,
+      }),
+    ).toBe(true);
+    expect(
+      registrationLeagueStepIsSabbaticalOnly({
+        membershipOption: 'regular',
+        membershipChoice: 'regular',
+        localIcePrivilegesChoice: null,
+        paymentIcePrivilegesChoice: 'none',
+        skipsIcePrivileges: false,
+        isGuestLocal: false,
+      }),
+    ).toBe(true);
   });
 
   test('ice privileges are skipped until a new curler reports at least one year', () => {

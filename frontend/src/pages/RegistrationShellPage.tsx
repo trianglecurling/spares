@@ -84,6 +84,7 @@ import {
   parseRegistrationResumePointer,
   guestApiMembershipChoice,
   membershipNeedsSabbaticalStep,
+  registrationLeagueStepIsSabbaticalOnly,
   membershipSkipsLeaguePlay,
   specialLinkSkipsLeagueSelection,
   registrationSkipsLeagueSelection,
@@ -1054,6 +1055,7 @@ export default function RegistrationShellPage() {
   const [experienceChoice, setExperienceChoice] = useState<'none_or_minimal' | 'specified_years' | 'known_existing'>('none_or_minimal');
   const [experienceYears, setExperienceYears] = useState('');
   const [leaguePayload, setLeaguePayload] = useState<RegistrationLeagueCatalogPayload | null>(null);
+  const [guestDraftHydrated, setGuestDraftHydrated] = useState(false);
   const guestLeagueSelectionRef = useRef<{
     desiredLeagueCount: number | null;
     priorities: LeaguePriorityInput[];
@@ -1098,6 +1100,7 @@ export default function RegistrationShellPage() {
     setExperienceChoice('none_or_minimal');
     setExperienceYears('');
     setLeaguePayload(null);
+    setGuestDraftHydrated(false);
     guestLeagueSelectionRef.current = null;
     setMembershipCommitteeComments('');
     setSameEmail('different');
@@ -1829,6 +1832,7 @@ export default function RegistrationShellPage() {
     });
 
     if (!member) {
+      if (!guestDraftHydrated) return;
       persistGuestDraftRef.current(currentStep);
     }
   }, [
@@ -1837,6 +1841,7 @@ export default function RegistrationShellPage() {
     windowState,
     member,
     registrationId,
+    guestDraftHydrated,
   ]);
 
   useEffect(() => {
@@ -1875,13 +1880,18 @@ export default function RegistrationShellPage() {
   ]);
 
   useEffect(() => {
-    if (authLoading || !isGuestLocal || !windowState || ['start', 'success', 'cancel'].includes(currentStep)) return;
+    if (authLoading || !windowState) return;
+    if (!isGuestLocal || ['start', 'success', 'cancel'].includes(currentStep)) {
+      setGuestDraftHydrated(true);
+      return;
+    }
     const local = loadLocalDraft();
     if (!local || local.seasonId !== windowState.season.id || local.sessionId !== windowState.session.id) {
       navigate('/registration/start', { replace: true });
     } else {
       applyGuestDraftToState(local);
     }
+    setGuestDraftHydrated(true);
   }, [authLoading, isGuestLocal, windowState, currentStep, navigate, applyGuestDraftToState]);
 
   useEffect(() => {
@@ -2116,6 +2126,8 @@ export default function RegistrationShellPage() {
           // Keep a pick the registrant already made on this screen, including
           // an in-progress "no ice privileges" click, across a refetch.
           if (onIcePrivilegesStep && current !== null) return current;
+          // Guest preview reports schema-default `none` even after league play
+          // was chosen locally. Keep the restored or in-progress local choice.
           // Schema default `none` means "not chosen yet". Do not treat it as a
           // selected option on this step or earlier ones, or it arrives
           // pre-selected when the registrant first reaches ice privileges.
@@ -2310,7 +2322,14 @@ export default function RegistrationShellPage() {
 
   useEffect(() => {
     const leagueSteps = ['experience', 'basic-ice', 'league-priority-intro', 'league-priority', 'review'];
-    if (authLoading || !isGuestLocal || !windowState || !leagueSteps.includes(currentStep)) return;
+    if (!isGuestLocal || !guestDraftHydrated || !leagueSteps.includes(currentStep)) return;
+    if (registeringCurlerDateOfBirth?.trim()) return;
+    navigate('/registration/start', { replace: true });
+  }, [isGuestLocal, guestDraftHydrated, currentStep, registeringCurlerDateOfBirth, navigate]);
+
+  useEffect(() => {
+    const leagueSteps = ['experience', 'basic-ice', 'league-priority-intro', 'league-priority', 'review'];
+    if (authLoading || !isGuestLocal || !guestDraftHydrated || !windowState || !leagueSteps.includes(currentStep)) return;
     if (!registeringCurlerDateOfBirth?.trim()) return;
     let canceled = false;
     if (currentStep === 'review') setReviewCatalogReady(false);
@@ -2357,6 +2376,7 @@ export default function RegistrationShellPage() {
   }, [
     authLoading,
     isGuestLocal,
+    guestDraftHydrated,
     windowState,
     currentStep,
     registeringCurlerDateOfBirth,
@@ -2384,7 +2404,7 @@ export default function RegistrationShellPage() {
       'review',
     ];
     // Wait for auth + local draft restore so we do not preview with an empty DOB (Zod "Validation failed").
-    if (authLoading || !isGuestLocal || !windowState || !guestPhaseSteps.includes(currentStep)) return;
+    if (authLoading || !isGuestLocal || !guestDraftHydrated || !windowState || !guestPhaseSteps.includes(currentStep)) return;
     if (!registeringCurlerDateOfBirth?.trim()) return;
     let canceled = false;
     if (currentStep === 'review') setReviewPaymentReady(false);
@@ -2436,6 +2456,7 @@ export default function RegistrationShellPage() {
     authLoading,
     currentStep,
     isGuestLocal,
+    guestDraftHydrated,
     windowState,
     registeringCurlerDateOfBirth,
     membershipChoice,
@@ -5450,7 +5471,11 @@ export default function RegistrationShellPage() {
       );
     }
   } else if (currentStep === 'league-priority-intro') {
-    if (!leaguePayload && !error && (!isGuestLocal || Boolean(registeringCurlerDateOfBirth?.trim()))) {
+    if (
+      !leaguePayload &&
+      !error &&
+      (!isGuestLocal || !guestDraftHydrated || Boolean(registeringCurlerDateOfBirth?.trim()))
+    ) {
       content = (
         <RegistrationCard>
           <RegistrationFlowHeader />
@@ -5494,12 +5519,21 @@ export default function RegistrationShellPage() {
     );
     }
   } else if (currentStep === 'league-priority') {
-    const sabbaticalOnly =
-      membershipPayment?.selection.membershipOption === 'none' ||
-      membershipPayment?.selection.membershipOption === 'social' ||
-      membershipChoice === 'none' ||
-      membershipChoice === 'social' ||
-      (membershipPayment?.icePrivilegesChoice ?? icePrivilegesChoice) === 'none';
+    const sabbaticalOnly = registrationLeagueStepIsSabbaticalOnly({
+      membershipOption: membershipPayment?.selection.membershipOption,
+      membershipChoice,
+      localIcePrivilegesChoice: icePrivilegesChoice,
+      paymentIcePrivilegesChoice: membershipPayment?.icePrivilegesChoice,
+      skipsIcePrivileges,
+      isGuestLocal,
+    });
+    const iceChoiceForLeagueStep =
+      icePrivilegesChoice ??
+      (skipsIcePrivileges
+        ? 'league_play'
+        : membershipPayment?.icePrivilegesChoice === 'none'
+          ? null
+          : membershipPayment?.icePrivilegesChoice ?? null);
     content = (
       <RegistrationCard>
         <RegistrationFlowHeader />
@@ -5509,12 +5543,14 @@ export default function RegistrationShellPage() {
         <p className="mt-3 text-gray-600">
           {sabbaticalOnly
             ? 'You are not registering to play this session. For each eligible league, take or extend a sabbatical, or drop it. You can hold at most two sabbaticals.'
-            : (membershipPayment?.icePrivilegesChoice ?? icePrivilegesChoice) === 'basic_ice'
+            : iceChoiceForLeagueStep === 'basic_ice'
               ? 'Basic ice privileges include sparing, practice, and free daytime leagues. List only those free leagues, and decide what to do with any paid leagues you played last session.'
               : 'Tell us how many leagues/instructional programs you want this session, then list them in the order you want them. We work down your list, so put the league you want most at the top.'}
         </p>
         <div className="mt-6">
-          {error && !leaguePayload ? null : (
+          {isGuestLocal && !guestDraftHydrated ? (
+            <PublicStateCard title="Loading registration" description="Restoring your registration." />
+          ) : error && !leaguePayload ? null : (
           <LeaguePriorityStep
             payload={leaguePayload}
             eligibility={leagueEligibilityInput}
@@ -5523,7 +5559,7 @@ export default function RegistrationShellPage() {
             continueLabel={isPriorityEdit ? 'Save and return' : 'Continue'}
             restrictToFreeLeagues={
               !sabbaticalOnly &&
-              ((membershipPayment?.icePrivilegesChoice ?? icePrivilegesChoice) === 'basic_ice' ||
+              (iceChoiceForLeagueStep === 'basic_ice' ||
                 membershipPayment?.selection.membershipOption === 'regular_spare_only')
             }
             sabbaticalOnly={sabbaticalOnly}

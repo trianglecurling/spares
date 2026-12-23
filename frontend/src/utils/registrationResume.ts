@@ -164,6 +164,35 @@ export function membershipNeedsSabbaticalStep(input: {
   );
 }
 
+/**
+ * Guest membership preview reports schema-default ice privileges (`none`) even
+ * after a curler chose league play. Treat that value as unset unless the local
+ * registration state actually recorded no ice privileges.
+ */
+export function registrationLeagueStepIsSabbaticalOnly(input: {
+  membershipOption?: RegistrationMembershipPaymentResumeShape['selection']['membershipOption'] | null;
+  membershipChoice?: 'none' | 'regular' | 'social' | 'junior_recreational' | null;
+  localIcePrivilegesChoice?: RegistrationMembershipPaymentResumeShape['icePrivilegesChoice'] | null;
+  paymentIcePrivilegesChoice?: RegistrationMembershipPaymentResumeShape['icePrivilegesChoice'] | null;
+  skipsIcePrivileges?: boolean;
+  isGuestLocal?: boolean;
+}): boolean {
+  if (
+    input.membershipOption === 'none' ||
+    input.membershipOption === 'social' ||
+    input.membershipChoice === 'none' ||
+    input.membershipChoice === 'social'
+  ) {
+    return true;
+  }
+  if (input.skipsIcePrivileges) return false;
+  if (input.localIcePrivilegesChoice === 'none') return true;
+  if (input.localIcePrivilegesChoice === 'league_play' || input.localIcePrivilegesChoice === 'basic_ice') {
+    return false;
+  }
+  return input.isGuestLocal !== true && input.paymentIcePrivilegesChoice === 'none';
+}
+
 /** Social and Junior Recreational skip discounts, experience, ice privileges, and league selection. */
 export function membershipSkipsLeaguePlay(
   membershipOption: RegistrationMembershipPaymentResumeShape['selection']['membershipOption'] | null | undefined,

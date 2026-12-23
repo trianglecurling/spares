@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import api from '../../utils/api';
 import {
+  experienceSkipsIcePrivilegesStep,
+  registrationLeagueStepIsSabbaticalOnly,
+} from '../../utils/registrationResume';
+import {
   defaultUsaCurlingMembershipOptIn,
   defaultUswcaMembershipOptIn,
   membershipAppliesParentAssociations,
@@ -531,10 +535,16 @@ function LeaguePriorityEditModal({ registrationId, isOpen, onClose, onSaved, fin
     }
   };
 
-  const sabbaticalOnly =
-    membership?.selection.membershipOption === 'none' ||
-    membership?.selection.membershipOption === 'social' ||
-    membership?.icePrivilegesChoice === 'none';
+  const sabbaticalOnly = registrationLeagueStepIsSabbaticalOnly({
+    membershipOption: membership?.selection.membershipOption,
+    localIcePrivilegesChoice: membership?.icePrivilegesChoice ?? null,
+    paymentIcePrivilegesChoice: membership?.icePrivilegesChoice,
+    skipsIcePrivileges: experienceSkipsIcePrivilegesStep(
+      membership?.selection.experienceType,
+      membership?.selection.experienceSelfReportedYears,
+    ),
+    isGuestLocal: false,
+  });
 
   return (
     <Modal

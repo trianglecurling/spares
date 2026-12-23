@@ -1541,6 +1541,16 @@ describe('league priority intro', () => {
     expect(shouldShowLeaguePriorityIntro([experienced], beginnerEligibility)).toBe(false);
   });
 
+  test('none or minimal experience can still select an instructional program', () => {
+    const instructional = catalogLeague({
+      id: 20,
+      name: 'Saturday Instructional',
+      format: 'instructional',
+      minExperienceYears: 0,
+    });
+    expect(isLeagueSelectionEligibleLeague(instructional, beginnerEligibility)).toBe(true);
+  });
+
   test('shows the intro when a non-instructional league is eligible', () => {
     const instructional = catalogLeague({
       id: 20,
