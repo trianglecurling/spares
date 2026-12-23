@@ -2,7 +2,9 @@ import crypto from 'crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import { config } from '../config.js';
 import { getDrizzleDb } from '../db/drizzle-db.js';
+import { formatMemberDisplayName, memberNamePartsFromStored } from '../utils/memberName.js';
 import { formatDateInTimeZone } from '../utils/timeZone.js';
+import { parseCalendarTypeIds } from './eventCalendarTypes.js';
 import {
   getWebhookEventDocumentation,
   isKnownWebhookEventType,
@@ -276,6 +278,80 @@ export async function buildPaymentWebhookData(
   return data;
 }
 
+function toIsoTimestamp(value: string | Date | null | undefined): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function createdByMemberName(member: {
+  name: string | null;
+  firstName: string | null;
+  lastName: string | null;
+} | null): string | null {
+  if (!member?.name) return null;
+  const parts = memberNamePartsFromStored({
+    name: member.name,
+    first_name: member.firstName,
+    last_name: member.lastName,
+  });
+  const formatted = formatMemberDisplayName(parts.firstName, parts.lastName);
+  return formatted || asString(member.name);
+}
+
+export async function buildEventCreatedWebhookData(eventId: number): Promise<Record<string, unknown> | null> {
+  const { db, schema } = getDrizzleDb();
+  const [event] = await db
+    .select({
+      id: schema.events.id,
+      title: schema.events.title,
+      slug: schema.events.slug,
+      visibility: schema.events.visibility,
+      published: schema.events.published,
+      calendarTypeIds: schema.events.calendar_type_ids,
+      feeMinor: schema.events.fee_minor,
+      currency: schema.events.currency,
+      createdAt: schema.events.created_at,
+      createdByName: schema.members.name,
+      createdByFirstName: schema.members.first_name,
+      createdByLastName: schema.members.last_name,
+      createdByEmail: schema.members.email,
+    })
+    .from(schema.events)
+    .leftJoin(schema.members, eq(schema.events.created_by_member_id, schema.members.id))
+    .where(eq(schema.events.id, eventId))
+    .limit(1);
+
+  if (!event) return null;
+
+  const dates = await loadEventRegistrationSubjectDates(event.id);
+  const createdAt = toIsoTimestamp(event.createdAt);
+  const createdByName = createdByMemberName({
+    name: event.createdByName,
+    firstName: event.createdByFirstName,
+    lastName: event.createdByLastName,
+  });
+  const createdByEmail = asString(event.createdByEmail);
+
+  return {
+    eventId: event.id,
+    eventTitle: event.title,
+    eventSlug: event.slug,
+    published: event.published === 1,
+    visibility: event.visibility,
+    calendarTypeIds: parseCalendarTypeIds(event.calendarTypeIds),
+    feeMinor: event.feeMinor,
+    currency: event.currency,
+    createdByName,
+    createdByEmail,
+    ...dates,
+    ...(createdAt ? { createdAt } : {}),
+  };
+}
+
 export async function buildEventRegistrationWebhookData(orderId: number): Promise<Record<string, unknown> | null> {
   const { db, schema } = getDrizzleDb();
   const [order] = await db
@@ -377,22 +453,47 @@ export function buildSampleWebhookData(eventType: WebhookEventType): Record<stri
         currency: 'usd',
         orderId: 0,
       };
+    case 'event.created':
+      return {
+        eventId: 0,
+        eventTitle: 'Sample event',
+        eventSlug: 'sample-event',
+        published: false,
+        visibility: 'public',
+        calendarTypeIds: ['bonspiel'],
+        feeMinor: 4500,
+        currency: 'usd',
+        eventStartDate: '2026-09-11',
+        eventEndDate: '2026-09-13',
+        createdByName: 'Sample Member',
+        createdByEmail: 'member@example.com',
+        createdAt: new Date().toISOString(),
+      };
     default:
       return {};
   }
 }
 
+export type WebhookDispatchContext = {
+  orderId?: number;
+  eventId?: number;
+};
+
 async function resolveWebhookData(
   eventType: WebhookEventType,
-  context: { orderId: number }
+  context: WebhookDispatchContext
 ): Promise<Record<string, unknown> | null> {
   switch (eventType) {
     case 'payment.received':
-      return buildPaymentWebhookData(context.orderId);
+      return context.orderId != null ? buildPaymentWebhookData(context.orderId) : null;
     case 'payment.refunded':
-      return buildPaymentWebhookData(context.orderId, { includeRefundAmount: true });
+      return context.orderId != null
+        ? buildPaymentWebhookData(context.orderId, { includeRefundAmount: true })
+        : null;
     case 'event_registration.received':
-      return buildEventRegistrationWebhookData(context.orderId);
+      return context.orderId != null ? buildEventRegistrationWebhookData(context.orderId) : null;
+    case 'event.created':
+      return context.eventId != null ? buildEventCreatedWebhookData(context.eventId) : null;
     default:
       return null;
   }
@@ -463,7 +564,7 @@ async function deliverWebhook(
 
 export async function dispatchWebhookEvent(
   eventType: WebhookEventType,
-  context: { orderId: number }
+  context: WebhookDispatchContext
 ): Promise<void> {
   if (!isKnownWebhookEventType(eventType)) return;
 

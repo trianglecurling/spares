@@ -37,6 +37,7 @@ import { getCurrentDateString, getCurrentTimeAsync } from '../utils/time.js';
 import { isArchivedAt, notArchivedCondition } from '../utils/softDelete.js';
 import { markSearchIndexDirty } from '../search/searchIndexInvalidation.js';
 import { slugify } from '../utils/slugify.js';
+import { dispatchWebhookEvent } from './webhookService.js';
 
 export { EventServiceError };
 export {
@@ -441,6 +442,7 @@ export async function createEvent(input: CreateEventInput): Promise<{ id: number
   }
 
   markSearchIndexDirty();
+  dispatchWebhookEvent('event.created', { eventId }).catch(() => {});
   return { id: eventId, slug };
 }
 

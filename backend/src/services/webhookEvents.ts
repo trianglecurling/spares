@@ -1,7 +1,8 @@
 export type WebhookEventType =
   | 'payment.received'
   | 'payment.refunded'
-  | 'event_registration.received';
+  | 'event_registration.received'
+  | 'event.created';
 
 export type WebhookEventRegistryEntry = {
   eventType: WebhookEventType;
@@ -24,6 +25,11 @@ export const WEBHOOK_EVENT_REGISTRY: WebhookEventRegistryEntry[] = [
     eventType: 'event_registration.received',
     label: 'Event registration received',
     description: 'Fires when an event registration is confirmed by payment.',
+  },
+  {
+    eventType: 'event.created',
+    label: 'Event created',
+    description: 'Fires when a new club event is created, including duplicated events.',
   },
 ];
 
