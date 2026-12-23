@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { config } from '../config.js';
 import { getDrizzleDb } from '../db/drizzle-db.js';
 import { formatMemberDisplayName, memberNamePartsFromStored } from '../utils/memberName.js';
@@ -8,8 +8,11 @@ import { parseCalendarTypeIds } from './eventCalendarTypes.js';
 import {
   getWebhookEventDocumentation,
   isKnownWebhookEventType,
+  normalizeWebhookPayloadFormat,
   type WebhookEventType,
+  type WebhookPayloadFormat,
 } from './webhookEvents.js';
+import { buildSlackWebhookPayload } from './webhookSlackFormat.js';
 
 export const WEBHOOK_API_VERSION = '1';
 export const WEBHOOK_DELIVERY_TIMEOUT_MS = 10_000;
@@ -131,18 +134,23 @@ export function eventRegistrationSubjectDates(
   };
 }
 
-async function loadEventRegistrationSubjectDates(eventId: number): Promise<{
-  eventStartDate?: string;
-  eventEndDate?: string;
-}> {
+async function loadEventTimespans(eventId: number): Promise<Array<{ startDt: string; endDt: string }>> {
   const { db, schema } = getDrizzleDb();
-  const spans = await db
+  return db
     .select({
       startDt: schema.eventTimespans.start_dt,
       endDt: schema.eventTimespans.end_dt,
     })
     .from(schema.eventTimespans)
-    .where(eq(schema.eventTimespans.event_id, eventId));
+    .where(eq(schema.eventTimespans.event_id, eventId))
+    .orderBy(asc(schema.eventTimespans.sort_order), asc(schema.eventTimespans.start_dt));
+}
+
+async function loadEventRegistrationSubjectDates(eventId: number): Promise<{
+  eventStartDate?: string;
+  eventEndDate?: string;
+}> {
+  const spans = await loadEventTimespans(eventId);
   return eventRegistrationSubjectDates(spans, config.timeZone);
 }
 
@@ -314,7 +322,11 @@ export async function buildEventCreatedWebhookData(eventId: number): Promise<Rec
       calendarTypeIds: schema.events.calendar_type_ids,
       feeMinor: schema.events.fee_minor,
       currency: schema.events.currency,
+      registrationStart: schema.events.registration_start,
+      registrationCutoff: schema.events.registration_cutoff,
+      cancellationCutoff: schema.events.cancellation_cutoff,
       createdAt: schema.events.created_at,
+      updatedAt: schema.events.updated_at,
       createdByName: schema.members.name,
       createdByFirstName: schema.members.first_name,
       createdByLastName: schema.members.last_name,
@@ -327,8 +339,10 @@ export async function buildEventCreatedWebhookData(eventId: number): Promise<Rec
 
   if (!event) return null;
 
-  const dates = await loadEventRegistrationSubjectDates(event.id);
+  const timespans = await loadEventTimespans(event.id);
+  const dates = eventRegistrationSubjectDates(timespans, config.timeZone);
   const createdAt = toIsoTimestamp(event.createdAt);
+  const updatedAt = toIsoTimestamp(event.updatedAt);
   const createdByName = createdByMemberName({
     name: event.createdByName,
     firstName: event.createdByFirstName,
@@ -347,8 +361,16 @@ export async function buildEventCreatedWebhookData(eventId: number): Promise<Rec
     currency: event.currency,
     createdByName,
     createdByEmail,
+    registrationStart: toIsoTimestamp(event.registrationStart),
+    registrationCutoff: toIsoTimestamp(event.registrationCutoff),
+    cancellationCutoff: toIsoTimestamp(event.cancellationCutoff),
+    timespans: timespans.map((span) => ({
+      startDt: toIsoTimestamp(span.startDt) ?? span.startDt,
+      endDt: toIsoTimestamp(span.endDt) ?? span.endDt,
+    })),
     ...dates,
     ...(createdAt ? { createdAt } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
   };
 }
 
@@ -465,9 +487,23 @@ export function buildSampleWebhookData(eventType: WebhookEventType): Record<stri
         currency: 'usd',
         eventStartDate: '2026-09-11',
         eventEndDate: '2026-09-13',
+        registrationStart: '2026-08-01T13:00:00.000Z',
+        registrationCutoff: '2026-09-10T03:59:00.000Z',
+        cancellationCutoff: '2026-09-08T03:59:00.000Z',
+        timespans: [
+          {
+            startDt: '2026-09-11T23:00:00.000Z',
+            endDt: '2026-09-12T01:00:00.000Z',
+          },
+          {
+            startDt: '2026-09-13T14:00:00.000Z',
+            endDt: '2026-09-13T16:00:00.000Z',
+          },
+        ],
         createdByName: 'Sample Member',
         createdByEmail: 'member@example.com',
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
     default:
       return {};
@@ -505,7 +541,20 @@ type WebhookRow = {
   destination_url: string;
   secret: string;
   enabled: number;
+  payload_format: string;
 };
+
+function buildDeliveryBody(
+  payloadFormat: WebhookPayloadFormat,
+  deliveryId: string,
+  eventType: WebhookEventType,
+  data: Record<string, unknown>,
+): string {
+  if (payloadFormat === 'slack') {
+    return safeJsonStringify(buildSlackWebhookPayload(eventType, data));
+  }
+  return safeJsonStringify(buildEnvelope(deliveryId, eventType, data));
+}
 
 async function deliverWebhook(
   webhook: WebhookRow,
@@ -514,8 +563,8 @@ async function deliverWebhook(
 ): Promise<void> {
   const { db, schema } = getDrizzleDb();
   const deliveryId = crypto.randomUUID();
-  const envelope = buildEnvelope(deliveryId, eventType, data);
-  const body = safeJsonStringify(envelope);
+  const payloadFormat = normalizeWebhookPayloadFormat(webhook.payload_format);
+  const body = buildDeliveryBody(payloadFormat, deliveryId, eventType, data);
   const signature = signPayload(webhook.secret, body);
 
   let responseStatus: number | null = null;
@@ -580,6 +629,7 @@ export async function dispatchWebhookEvent(
         destination_url: schema.webhooks.destination_url,
         secret: schema.webhooks.secret,
         enabled: schema.webhooks.enabled,
+        payload_format: schema.webhooks.payload_format,
       })
       .from(schema.webhooks)
       .where(and(eq(schema.webhooks.event_type, eventType), eq(schema.webhooks.enabled, 1)))) as WebhookRow[];
@@ -603,6 +653,7 @@ export async function sendTestWebhook(webhookId: number): Promise<{
       destination_url: schema.webhooks.destination_url,
       secret: schema.webhooks.secret,
       enabled: schema.webhooks.enabled,
+      payload_format: schema.webhooks.payload_format,
     })
     .from(schema.webhooks)
     .where(eq(schema.webhooks.id, webhookId))
@@ -641,3 +692,5 @@ export async function sendTestWebhook(webhookId: number): Promise<{
 export function getWebhookEventLabel(eventType: string): string {
   return getWebhookEventDocumentation(eventType)?.label ?? eventType;
 }
+
+export { normalizeWebhookPayloadFormat };

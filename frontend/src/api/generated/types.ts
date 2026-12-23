@@ -24107,6 +24107,7 @@ export interface paths {
                     "application/json": {
                         eventType: string;
                         destinationUrl: string;
+                        payloadFormat?: string;
                         description?: string | null;
                         enabled?: boolean;
                     };
@@ -24174,6 +24175,7 @@ export interface paths {
                     "application/json": {
                         eventType?: string;
                         destinationUrl?: string;
+                        payloadFormat?: string;
                         description?: string | null;
                         enabled?: boolean;
                     };

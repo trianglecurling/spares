@@ -4,6 +4,10 @@ export type WebhookEventType =
   | 'event_registration.received'
   | 'event.created';
 
+export type WebhookPayloadFormat = 'generic' | 'slack';
+
+export const WEBHOOK_PAYLOAD_FORMATS: WebhookPayloadFormat[] = ['generic', 'slack'];
+
 export type WebhookEventRegistryEntry = {
   eventType: WebhookEventType;
   label: string;
@@ -45,4 +49,16 @@ export function isKnownWebhookEventType(value: string): value is WebhookEventTyp
 
 export function getWebhookEventDocumentation(eventType: string): WebhookEventRegistryEntry | undefined {
   return byEventType.get(eventType as WebhookEventType);
+}
+
+export function isKnownWebhookPayloadFormat(value: string): value is WebhookPayloadFormat {
+  return value === 'generic' || value === 'slack';
+}
+
+export function normalizeWebhookPayloadFormat(value: string | null | undefined): WebhookPayloadFormat {
+  return value === 'slack' ? 'slack' : 'generic';
+}
+
+export function getWebhookPayloadFormatLabel(format: string | null | undefined): string {
+  return normalizeWebhookPayloadFormat(format) === 'slack' ? 'Slack' : 'Generic JSON';
 }

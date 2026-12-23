@@ -21,9 +21,14 @@ describe('webhook event registry', () => {
       currency: 'usd',
       eventStartDate: '2026-09-11',
       eventEndDate: '2026-09-13',
+      registrationStart: '2026-08-01T13:00:00.000Z',
+      registrationCutoff: '2026-09-10T03:59:00.000Z',
+      cancellationCutoff: '2026-09-08T03:59:00.000Z',
       createdByName: 'Sample Member',
       createdByEmail: 'member@example.com',
     });
     expect(typeof data.createdAt).toBe('string');
+    expect(typeof data.updatedAt).toBe('string');
+    expect(Array.isArray(data.timespans)).toBe(true);
   });
 });

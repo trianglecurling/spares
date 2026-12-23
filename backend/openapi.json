@@ -36356,6 +36356,9 @@
                   "destinationUrl": {
                     "type": "string"
                   },
+                  "payloadFormat": {
+                    "type": "string"
+                  },
                   "description": {
                     "type": "string",
                     "nullable": true
@@ -36396,6 +36399,9 @@
                     "type": "string"
                   },
                   "destinationUrl": {
+                    "type": "string"
+                  },
+                  "payloadFormat": {
                     "type": "string"
                   },
                   "description": {

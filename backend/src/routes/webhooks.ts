@@ -2,7 +2,13 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { getDrizzleDb } from '../db/drizzle-db.js';
-import { getWebhookEventRegistry, isKnownWebhookEventType } from '../services/webhookEvents.js';
+import {
+  getWebhookEventRegistry,
+  getWebhookPayloadFormatLabel,
+  isKnownWebhookEventType,
+  isKnownWebhookPayloadFormat,
+  normalizeWebhookPayloadFormat,
+} from '../services/webhookEvents.js';
 import {
   generateWebhookSecret,
   getWebhookEventLabel,
@@ -18,6 +24,7 @@ const idParamSchema = z.object({
 const createWebhookBodySchema = z.object({
   eventType: z.string().trim().min(1),
   destinationUrl: z.string().trim().url(),
+  payloadFormat: z.string().trim().min(1).optional(),
   description: z.string().trim().max(500).optional().nullable(),
   enabled: z.boolean().optional(),
 });
@@ -25,6 +32,7 @@ const createWebhookBodySchema = z.object({
 const updateWebhookBodySchema = z.object({
   eventType: z.string().trim().min(1).optional(),
   destinationUrl: z.string().trim().url().optional(),
+  payloadFormat: z.string().trim().min(1).optional(),
   description: z.string().trim().max(500).optional().nullable(),
   enabled: z.boolean().optional(),
 });
@@ -65,16 +73,20 @@ function mapWebhookRow(row: {
   destination_url: string;
   secret: string;
   enabled: number;
+  payload_format?: string | null;
   description: string | null;
   created_by_member_id: number | null;
   created_at: string | Date;
   updated_at: string | Date;
 }, options?: { includeSecret?: boolean }) {
+  const payloadFormat = normalizeWebhookPayloadFormat(row.payload_format);
   return {
     id: row.id,
     eventType: row.event_type,
     eventLabel: getWebhookEventLabel(row.event_type),
     destinationUrl: row.destination_url,
+    payloadFormat,
+    payloadFormatLabel: getWebhookPayloadFormatLabel(payloadFormat),
     ...(options?.includeSecret ? { secret: row.secret } : {}),
     enabled: row.enabled === 1,
     description: row.description,
@@ -82,6 +94,14 @@ function mapWebhookRow(row: {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function validatePayloadFormat(payloadFormat: string | undefined): string | null {
+  if (payloadFormat == null) return null;
+  if (!isKnownWebhookPayloadFormat(payloadFormat)) {
+    return 'Unknown payload format.';
+  }
+  return null;
 }
 
 export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
@@ -129,6 +149,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
           properties: {
             eventType: { type: 'string' },
             destinationUrl: { type: 'string' },
+            payloadFormat: { type: 'string' },
             description: { type: 'string', nullable: true },
             enabled: { type: 'boolean' },
           },
@@ -155,6 +176,14 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
         });
       }
 
+      const payloadFormatError = validatePayloadFormat(body.payloadFormat);
+      if (payloadFormatError) {
+        return reply.code(400).send({
+          error: 'Validation failed',
+          details: { payloadFormat: payloadFormatError },
+        });
+      }
+
       const { db, schema } = getDrizzleDb();
       const secret = generateWebhookSecret();
       const [created] = await db
@@ -164,6 +193,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
           destination_url: body.destinationUrl,
           secret,
           enabled: body.enabled === false ? 0 : 1,
+          payload_format: normalizeWebhookPayloadFormat(body.payloadFormat),
           description: body.description ?? null,
           created_by_member_id: request.member?.id ?? null,
         })
@@ -194,6 +224,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
           properties: {
             eventType: { type: 'string' },
             destinationUrl: { type: 'string' },
+            payloadFormat: { type: 'string' },
             description: { type: 'string', nullable: true },
             enabled: { type: 'boolean' },
           },
@@ -222,6 +253,14 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
         }
       }
 
+      const payloadFormatError = validatePayloadFormat(body.payloadFormat);
+      if (payloadFormatError) {
+        return reply.code(400).send({
+          error: 'Validation failed',
+          details: { payloadFormat: payloadFormatError },
+        });
+      }
+
       const { db, schema } = getDrizzleDb();
       const [existing] = await db
         .select()
@@ -237,6 +276,7 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
       };
       if (body.eventType !== undefined) updates.event_type = body.eventType;
       if (body.destinationUrl !== undefined) updates.destination_url = body.destinationUrl;
+      if (body.payloadFormat !== undefined) updates.payload_format = normalizeWebhookPayloadFormat(body.payloadFormat);
       if (body.description !== undefined) updates.description = body.description;
       if (body.enabled !== undefined) updates.enabled = body.enabled ? 1 : 0;
 
