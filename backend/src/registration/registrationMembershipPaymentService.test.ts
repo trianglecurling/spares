@@ -5,6 +5,7 @@ import {
   paymentUrlFromRegistrationMessagePayload,
   RegistrationMembershipPaymentValidationError,
   reusableRegistrationCheckoutUrl,
+  shouldReuseExistingRegistrationCheckout,
 } from './registrationMembershipPaymentService.js';
 
 describe('offlinePaymentCheckoutExpireFailure', () => {
@@ -79,5 +80,32 @@ describe('existing registration payment URLs', () => {
         hostedCheckoutUrl: ` ${openUrl} `,
       }),
     ).toBe(openUrl);
+  });
+
+  test('does not reuse a pending checkout after staff edits or a fee change', () => {
+    const openUrl = 'https://squareup.example/pay/open';
+    const matchingCheckout = {
+      invoiceStatus: 'awaiting_payment',
+      paymentOrderId: 979,
+      paymentDecisionOutcome: 'immediate_payment',
+      orderStatus: 'pending',
+      orderAmountMinor: 10300,
+      hostedCheckoutUrl: openUrl,
+      hostedCheckoutExpiresAt: null,
+      expectedAmountMinor: 10300,
+    };
+    expect(shouldReuseExistingRegistrationCheckout(matchingCheckout)).toBe(true);
+    expect(
+      shouldReuseExistingRegistrationCheckout({
+        ...matchingCheckout,
+        staffEdit: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldReuseExistingRegistrationCheckout({
+        ...matchingCheckout,
+        expectedAmountMinor: 2000,
+      }),
+    ).toBe(false);
   });
 });

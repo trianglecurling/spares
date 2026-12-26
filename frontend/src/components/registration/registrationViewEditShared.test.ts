@@ -46,6 +46,8 @@ import {
   tuesdayBackupWaitlistOptions,
   initialTuesdayBackupWaitlistId,
   isU3League,
+  isSaturdayInstructionalLeague,
+  sessionOffersSaturdayInstructional,
   U3_LEAGUE_REGISTRATION_NOTICE,
   type LeaguePriorityInput,
   type RegistrationLeagueCatalogPayload,
@@ -1840,5 +1842,15 @@ describe('Tuesday Evening Backup League Waitlist helpers', () => {
     expect(U3_LEAGUE_REGISTRATION_NOTICE).toBe(
       'The U3 League is not planned to be offered in the Fall 2027 session. If you are leaving a different league to play in the U3 League, please consider taking a sabbatical if you might want to rejoin that league in the fall.',
     );
+  });
+
+  test('detects Saturday Instructional only when that program is in the session catalog', () => {
+    expect(isSaturdayInstructionalLeague({ name: 'Saturday Instructional', format: 'instructional' })).toBe(true);
+    expect(isSaturdayInstructionalLeague({ name: 'Saturday Instructional Program', format: 'teams' })).toBe(true);
+    expect(isSaturdayInstructionalLeague({ name: 'Tuesday Instructional', format: 'instructional' })).toBe(false);
+    expect(isSaturdayInstructionalLeague({ name: 'Saturday U3 League', format: 'teams' })).toBe(false);
+    expect(sessionOffersSaturdayInstructional([{ name: 'Saturday Instructional', format: 'instructional' }])).toBe(true);
+    expect(sessionOffersSaturdayInstructional([{ name: 'Saturday U3 League', format: 'teams' }])).toBe(false);
+    expect(sessionOffersSaturdayInstructional([])).toBe(false);
   });
 });

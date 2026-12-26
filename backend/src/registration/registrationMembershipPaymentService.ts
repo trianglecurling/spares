@@ -2102,6 +2102,36 @@ export function reusableRegistrationCheckoutUrl(input: {
   return url;
 }
 
+/**
+ * Reuse an open checkout only when the registrant is retrying the same bill.
+ * Staff edits always rebuild the invoice, and a changed total needs a new link.
+ */
+export function shouldReuseExistingRegistrationCheckout(input: {
+  staffEdit?: boolean;
+  invoiceStatus?: string | null;
+  paymentOrderId?: number | null;
+  paymentDecisionOutcome?: string | null;
+  orderStatus?: string | null;
+  orderAmountMinor?: number | null;
+  hostedCheckoutUrl?: string | null;
+  hostedCheckoutExpiresAt?: unknown;
+  expectedAmountMinor: number;
+}): boolean {
+  if (input.staffEdit) return false;
+  if (input.paymentDecisionOutcome !== 'immediate_payment') return false;
+  if (!input.paymentOrderId) return false;
+  if (input.invoiceStatus !== 'checkout_started' && input.invoiceStatus !== 'awaiting_payment') return false;
+  if (!isFutureTimestamp(input.hostedCheckoutExpiresAt)) return false;
+  return (
+    reusableRegistrationCheckoutUrl({
+      status: input.orderStatus,
+      amountMinor: input.orderAmountMinor,
+      hostedCheckoutUrl: input.hostedCheckoutUrl,
+      expectedAmountMinor: input.expectedAmountMinor,
+    }) != null
+  );
+}
+
 /** Existing hosted checkout URL for a registration. Does not create or expire a checkout. */
 export async function loadExistingRegistrationPaymentUrl(
   registrationId: number,
@@ -2572,6 +2602,7 @@ function requireOfflinePaymentNote(note?: string | null): string {
 }
 
 export const STAFF_OFFLINE_PAYMENT_CHECKOUT_EXPIRE_REASON = 'expired-staff-offline-payment';
+export const REGISTRATION_FEE_CHANGE_CHECKOUT_EXPIRE_REASON = 'expired-registration-fees-changed';
 
 export function offlinePaymentCheckoutExpireFailure(
   error: unknown,
@@ -2585,15 +2616,23 @@ export function offlinePaymentCheckoutExpireFailure(
   });
 }
 
-async function expireOutstandingRegistrationCheckout(paymentOrderId: number | null | undefined): Promise<void> {
+async function expireOutstandingRegistrationCheckout(
+  paymentOrderId: number | null | undefined,
+  reason = STAFF_OFFLINE_PAYMENT_CHECKOUT_EXPIRE_REASON,
+): Promise<void> {
   if (!paymentOrderId) return;
   try {
-    await createPaymentService().expirePendingCheckout(
-      paymentOrderId,
-      STAFF_OFFLINE_PAYMENT_CHECKOUT_EXPIRE_REASON,
-    );
+    await createPaymentService().expirePendingCheckout(paymentOrderId, reason);
   } catch (error) {
-    throw offlinePaymentCheckoutExpireFailure(error) ?? error;
+    if (reason === STAFF_OFFLINE_PAYMENT_CHECKOUT_EXPIRE_REASON) {
+      throw offlinePaymentCheckoutExpireFailure(error) ?? error;
+    }
+    if (error instanceof PaymentServiceError && error.statusCode === 409) {
+      throw new RegistrationMembershipPaymentValidationError({
+        payment: 'This registration was already paid online. Refresh the page before saving changes.',
+      });
+    }
+    throw error;
   }
 }
 
@@ -2830,9 +2869,18 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
     const hostedCheckoutUrl = typeof existingOrder?.metadata.hostedCheckoutUrl === 'string' ? existingOrder.metadata.hostedCheckoutUrl : null;
     if (
       existingOrder &&
-      existingOrder.status === 'pending' &&
       hostedCheckoutUrl &&
-      isFutureTimestamp(existingOrder.metadata.hostedCheckoutExpiresAt)
+      shouldReuseExistingRegistrationCheckout({
+        staffEdit: input.staffEdit,
+        invoiceStatus: existingInvoice.status,
+        paymentOrderId: existingInvoice.payment_order_id,
+        paymentDecisionOutcome: evaluation.paymentDecision.outcome,
+        orderStatus: existingOrder.status,
+        orderAmountMinor: existingOrder.amountMinor,
+        hostedCheckoutUrl,
+        hostedCheckoutExpiresAt: existingOrder.metadata.hostedCheckoutExpiresAt,
+        expectedAmountMinor: evaluation.feePreview.totalDueMinor,
+      })
     ) {
       if (payLaterRequested) {
         const deadline = await getRegistrationPaymentDeadline(registration.season_id, registration.session_id);
@@ -3133,10 +3181,16 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
   }
 
   if (input.staffEdit && input.changedSummary?.trim()) {
+    const previousTotalMinor = existingInvoice?.total_minor ?? null;
+    const newTotalMinor = evaluation.feePreview.totalDueMinor;
+    const paymentImpact =
+      previousTotalMinor == null || previousTotalMinor === newTotalMinor
+        ? 'Payment amount unchanged.'
+        : `The amount due is now ${(newTotalMinor / 100).toFixed(2)} USD.`;
     await sendManualRegistrationUpdateEmail({
       registrationId: input.registrationId,
       changedSummary: input.changedSummary.trim(),
-      paymentImpact: 'Payment amount unchanged.',
+      paymentImpact,
     });
   }
 
@@ -3176,6 +3230,15 @@ export async function submitRegistrationMembershipPayment(input: SubmitRegistrat
 
   if (evaluation.paymentDecision.outcome === 'immediate_payment') {
     try {
+      if (existingInvoice?.payment_order_id) {
+        const existingOrder = await createPaymentService().getPaymentOrderById(existingInvoice.payment_order_id);
+        if (existingOrder && (existingOrder.status === 'pending' || existingOrder.status === 'created')) {
+          await expireOutstandingRegistrationCheckout(
+            existingInvoice.payment_order_id,
+            REGISTRATION_FEE_CHANGE_CHECKOUT_EXPIRE_REASON,
+          );
+        }
+      }
       const paymentService = createPaymentService();
       const order = await paymentService.createPaymentOrder({
         provider: getDefaultPaymentProvider(),

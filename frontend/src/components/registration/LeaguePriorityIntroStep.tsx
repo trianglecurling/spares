@@ -5,7 +5,7 @@ type Props = {
   continueLabel?: string;
   /** New curlers do not have protected return spots; show waitlist-focused copy instead. */
   audience?: 'returning' | 'new';
-  /** When false, skip the Saturday Instructional callout (new curlers with more than one year). */
+  /** When false, skip the Saturday Instructional callout. */
   recommendSaturdayInstructional?: boolean;
   onContinue: () => void;
 };

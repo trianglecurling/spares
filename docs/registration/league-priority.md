@@ -27,8 +27,9 @@ For new members, the same screen uses shorter roster copy: returning members
 are placed first, remaining spots come from waitlists, and adding a league to
 the priority list joins that waitlist. New members with **one year of
 experience or less** are also encouraged to add Saturday Instructional at the
-top of their list. New members with more experience still go through this intro
-and the priority list, without that Saturday Instructional prompt.
+top of their list when that program is offered in the session. New members with
+more experience, or sessions without Saturday Instructional, still go through
+this intro and the priority list without that prompt.
 
 Continue advances to the priority list. No answers are saved on the intro step.
 Registrants on basic ice privileges or other non–league-play paths skip this

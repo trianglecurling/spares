@@ -31,6 +31,7 @@ import {
   evaluatePriorityList,
   isByotGuaranteedReturnCaveat,
   omitLeaveBehindDecisionsForListedLeagues,
+  sessionOffersSaturdayInstructional,
   pendingRosterNames,
   type LeaguePriorityInput,
   type LeaguePrioritySavePayload,
@@ -1161,10 +1162,9 @@ export default function RegistrationShellPage() {
     membershipOption: membershipPayment?.selection.membershipOption ?? membershipChoice,
     allowLeagueRegistration: specialLinkAllowLeagueRegistration,
   });
-  const recommendSaturdayInstructional = shouldRecommendSaturdayInstructional(
-    experienceChoice,
-    experienceYearsNumeric,
-  );
+  const recommendSaturdayInstructional =
+    shouldRecommendSaturdayInstructional(experienceChoice, experienceYearsNumeric) &&
+    sessionOffersSaturdayInstructional(leaguePayload?.leagues);
   const alreadyHoldsRegularMembership =
     membershipPayment?.existingSeasonMembership === 'regular' ||
     membershipPayment?.hasLifetimeMembership === true;

@@ -1308,3 +1308,16 @@ export function isU3League(league: Pick<LeagueCatalogItem, 'name'> | null | unde
   if (!league?.name) return false;
   return /\bu3\b|\bunder[- ]3\b/i.test(league.name);
 }
+
+export function isSaturdayInstructionalLeague(
+  league: Pick<LeagueCatalogItem, 'name' | 'format'> | null | undefined,
+): boolean {
+  if (!league?.name) return false;
+  return /saturday/i.test(league.name) && (/instructional/i.test(league.name) || league.format === 'instructional');
+}
+
+export function sessionOffersSaturdayInstructional(
+  leagues: Array<Pick<LeagueCatalogItem, 'name' | 'format'>> | null | undefined,
+): boolean {
+  return (leagues ?? []).some((league) => isSaturdayInstructionalLeague(league));
+}
