@@ -39,6 +39,7 @@ import {
   isSabbaticalEligibleLeague,
   sabbaticalListEntries,
   shouldShowGuaranteeChip,
+  shouldShowRosterGuaranteeChip,
   addPriorityAtTop,
   undecidedContinuingSabbaticalIds,
   undecidedPriorLeagueIds,
@@ -1119,6 +1120,11 @@ describe('guarantee labels shown while reordering', () => {
     expect(shouldShowGuaranteeChip('superfluous')).toBe(true);
     expect(shouldShowGuaranteeChip('waitlisted')).toBe(true);
     expect(shouldShowGuaranteeChip('available')).toBe(true);
+    expect(shouldShowGuaranteeChip('play_in_rules_dependent')).toBe(true);
+    expect(shouldShowRosterGuaranteeChip('play_in_rules_dependent')).toBe(false);
+    expect(shouldShowRosterGuaranteeChip('awaiting_roster_entry')).toBe(true);
+    expect(shouldShowRosterGuaranteeChip('guaranteed_return')).toBe(true);
+    expect(shouldShowRosterGuaranteeChip(null)).toBe(false);
     expect(formatPriorityOrdinal(1)).toBe('1st');
     expect(formatPriorityOrdinal(2)).toBe('2nd');
     expect(formatPriorityOrdinal(3)).toBe('3rd');

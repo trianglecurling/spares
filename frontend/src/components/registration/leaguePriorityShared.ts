@@ -1262,6 +1262,13 @@ export function shouldShowGuaranteeChip(
   return label != null;
 }
 
+/** League roster chips skip play-in entries that depend on Tuesday League Rules. */
+export function shouldShowRosterGuaranteeChip(
+  label: LeaguePriorityGuaranteeLabel | null | undefined,
+): label is LeaguePriorityGuaranteeLabel {
+  return shouldShowGuaranteeChip(label) && label !== 'play_in_rules_dependent';
+}
+
 export function guaranteeChipClassName(label: LeaguePriorityGuaranteeLabel): string {
   if (label === 'guaranteed_return' || label === 'available') return 'bg-emerald-100 text-emerald-900';
   if (label === 'temporary_spot_available') return 'bg-teal-100 text-teal-900';

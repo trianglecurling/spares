@@ -86,21 +86,27 @@ export default function CalendarEventForm({
   const [editScope, setEditScope] = useState<'this' | 'all'>('this');
   const [linkedArticle, setLinkedArticle] = useState<ArticleOption | null>(template?.article ?? null);
   const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  // Keep dirty off React state. Capture-phase setState re-renders controlled
+  // inputs before onChange runs, which drops the first keystroke.
+  const dirtyRef = useRef(false);
   const [activeTab, setActiveTab] = useState<'details' | 'description'>('details');
   const [descriptionDraft, setDescriptionDraft] = useState(template?.description ?? '');
   const descriptionEditorRef = useRef<MarkdownDescriptionEditorRef>(null);
   const { resolvedTheme } = useTheme();
 
+  const markDirty = () => {
+    dirtyRef.current = true;
+  };
+
   useEffect(() => {
-    if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [dirty]);
+  }, []);
 
   const captureDescriptionFromEditor = () => {
     const markdown = descriptionEditorRef.current?.getMarkdown?.();
@@ -203,7 +209,7 @@ export default function CalendarEventForm({
       } else {
         await api.post('/calendar/events', payload);
       }
-      setDirty(false);
+      dirtyRef.current = false;
       onSaved();
     } catch {
       showAlert('Failed to save event', 'error');
@@ -214,8 +220,8 @@ export default function CalendarEventForm({
   return (
     <form
       onSubmit={handleSubmit}
-      onChangeCapture={() => setDirty(true)}
-      onInputCapture={() => setDirty(true)}
+      onChangeCapture={markDirty}
+      onInputCapture={markDirty}
       className="flex flex-col gap-6"
     >
       <PageTabs
