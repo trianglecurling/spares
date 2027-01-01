@@ -77,6 +77,21 @@ describe('evaluateGuaranteeLabels', () => {
     expect(labels.get(1)).toBe('guaranteed_return');
     expect(labels.get(3)).toBe('subject_to_availability');
   });
+
+  test('open registration labels a returning first choice subject to availability', () => {
+    const labels = evaluateGuaranteeLabels({
+      priorities: [{ leagueId: 1, priorityRank: 1 }],
+      desiredLeagueCount: 1,
+      mode: 'open',
+      memberId: 10,
+      isReturningMember: true,
+      participatedLeagueIds: new Set([101]),
+      sabbaticals: [],
+      leaguesById: new Map([[1, standardLeague(1, 101)]]),
+      returnEligibleMemberIdsByLeagueId: new Map(),
+    });
+    expect(labels.get(1)).toBe('subject_to_availability');
+  });
 });
 
 describe('rosterStatusForLeague', () => {

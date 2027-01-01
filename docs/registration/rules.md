@@ -549,8 +549,8 @@ predecessor session.
 
 A member holds a **return right** for a league only if:
 
-- They participated in the predecessor league, or they hold a valid sabbatical
-  right for that league lineage, and
+- They participated in the predecessor league in a permanent spot, or they hold
+  a valid sabbatical right for that league lineage, and
 - They register during priority registration, and
 - The league permits the relevant return behavior.
 
@@ -563,10 +563,13 @@ registrant's priority list. The full labeling algorithm is in
   but only when fewer than two Guaranteed return labels were granted.
 - Guarantees are capped at `min(2, desiredLeagueCount)` in total.
 
-A guaranteed fallback is a real held spot: it is billed immediately and rostered
-at submit, exactly like a guaranteed return. The difference is intent — the
-registrant would rather have a higher-ranked league, and the fallback is what
-they keep if the higher choices do not come through.
+A guaranteed fallback is a real held spot: it is billed immediately, exactly
+like a guaranteed return. It is not placed on the roster at submit. Rosters
+show who is actually in the league, not people who might still move into a
+higher choice. The fallback seat stays reserved until those higher choices
+fail. The difference is intent — the registrant would rather have a
+higher-ranked league, and the fallback is what they keep if the higher choices
+do not come through.
 
 A returning member may protect at most two league spots total.
 
@@ -820,10 +823,12 @@ All waitlist changes, manual or automatic, must be audited.
 
 For standard leagues, after priority registration closes, placement priority is:
 
-1. Guaranteed returns, guaranteed fallbacks, and sabbatical returns are
-   resolved first. These are already rostered at submit during priority
-   registration. Open registration does not roster league selections at submit.
+1. Guaranteed returns and sabbatical returns are resolved first. Guaranteed
+   returns are already rostered at submit during priority registration.
+   Guaranteed fallbacks hold a seat but stay off the roster until higher
+   choices fail. Open registration does not roster league selections at submit.
 2. Remaining permanent spots are offered to the waitlist in queue order.
+   Fallback holds are not treated as open vacancies.
 3. Temporary sabbatical-fill spots are offered separately to the waitlist.
    Registration never places those spots.
 

@@ -8,16 +8,28 @@ import {
   type RosterRegistrationStatus,
 } from './registrationPriorityLabels.js';
 import type { LeaguePriorityInput } from './registrationContext.js';
+import { resolveSubmittedRegistrationState } from './registrationMembershipPaymentService.js';
 import { getScheduleRegistrationWindow } from './registrationShellService.js';
 import { parseTeamRosterPlacements } from './waitlistTeamRoster.js';
+import type { PriorityLabelMode } from './leaguePriorityRules.js';
+import { isPermanentRosterSeat } from './permanentRosterSeat.js';
 
 export type { RosterRegistrationStatus };
 
 type DrizzleBundle = ReturnType<typeof getDrizzleDb>;
 
+function rosterLabelMode(state: 'closed' | 'priority' | 'open'): PriorityLabelMode {
+  return state === 'open' ? 'open' : 'priority';
+}
+
 /**
  * Derived registration guarantee labels for roster members, keyed by member id.
  * Members without a submitted session registration that lists this league are omitted.
+ *
+ * Labels use the registration window at submit time, so a priority returner
+ * keeps Guaranteed return after the session moves to open registration.
+ * Temporary sabbatical-fill seats from the predecessor league do not count as
+ * return participation.
  */
 export async function loadRosterRegistrationStatuses(
   leagueId: number,
@@ -48,7 +60,19 @@ export async function loadRosterRegistrationStatuses(
   if (!session) return result;
 
   const window = await getScheduleRegistrationWindow(session.seasonId, session.id);
-  const labelMode = window?.state === 'open' ? 'open' : 'priority';
+  const liveWindowState = window?.state ?? 'closed';
+  const transitions = await db
+    .select({
+      state: schema.registrationStateTransitions.state,
+      effectiveAt: schema.registrationStateTransitions.effective_at,
+    })
+    .from(schema.registrationStateTransitions)
+    .where(
+      and(
+        eq(schema.registrationStateTransitions.season_id, session.seasonId),
+        eq(schema.registrationStateTransitions.session_id, session.id),
+      ),
+    );
 
   const leaguesUnsorted = await db
     .select({
@@ -128,10 +152,12 @@ export async function loadRosterRegistrationStatuses(
     .select({
       memberId: schema.leagueRoster.member_id,
       leagueId: schema.leagueRoster.league_id,
+      isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
     })
     .from(schema.leagueRoster)
     .where(inArray(schema.leagueRoster.member_id, memberIdsToEvaluate));
   for (const row of participationRows) {
+    if (!isPermanentRosterSeat(row.isTemporarySabbaticalFill)) continue;
     const set = participatedByMemberId.get(row.memberId) ?? new Set<number>();
     set.add(row.leagueId);
     participatedByMemberId.set(row.memberId, set);
@@ -181,11 +207,17 @@ export async function loadRosterRegistrationStatuses(
       .select({
         memberId: schema.leagueRoster.member_id,
         predecessorLeagueId: schema.leagueRoster.league_id,
+        isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
       })
       .from(schema.leagueRoster)
       .where(inArray(schema.leagueRoster.league_id, predecessorIds));
     const membersByPredecessorId = new Map<number, Set<number>>();
+    const temporaryFillKeys = new Set<string>();
     for (const row of eligibleRows) {
+      if (!isPermanentRosterSeat(row.isTemporarySabbaticalFill)) {
+        temporaryFillKeys.add(`${row.predecessorLeagueId}:${row.memberId}`);
+        continue;
+      }
       const set = membersByPredecessorId.get(row.predecessorLeagueId) ?? new Set<number>();
       set.add(row.memberId);
       membersByPredecessorId.set(row.predecessorLeagueId, set);
@@ -199,6 +231,7 @@ export async function loadRosterRegistrationStatuses(
       .innerJoin(schema.leagueTeams, eq(schema.teamMembers.team_id, schema.leagueTeams.id))
       .where(inArray(schema.leagueTeams.league_id, predecessorIds));
     for (const row of teamMemberRows) {
+      if (temporaryFillKeys.has(`${row.predecessorLeagueId}:${row.memberId}`)) continue;
       const set = membersByPredecessorId.get(row.predecessorLeagueId) ?? new Set<number>();
       set.add(row.memberId);
       membersByPredecessorId.set(row.predecessorLeagueId, set);
@@ -214,10 +247,16 @@ export async function loadRosterRegistrationStatuses(
 
   for (const [memberId, registration] of membersWithPriorities) {
     const priorities = prioritiesByRegistrationId.get(registration.id) ?? [];
+    const submittedState = resolveSubmittedRegistrationState({
+      submittedAt: registration.submittedAt,
+      liveWindowState,
+      transitions,
+      hasSpecialLink: registration.specialLinkId != null,
+    });
     const labels = evaluateGuaranteeLabels({
       priorities,
       desiredLeagueCount: registration.desiredLeagueCount,
-      mode: labelMode,
+      mode: rosterLabelMode(submittedState),
       memberId,
       isReturningMember: registration.returningMemberAnswer === 1,
       isLifetimeMember: lifetimeMemberIds.has(memberId),
@@ -237,6 +276,8 @@ type SubmittedRegistrationRow = {
   id: number;
   desiredLeagueCount: number | null;
   returningMemberAnswer: number | null;
+  submittedAt: Date | string | null;
+  specialLinkId: number | null;
 };
 
 async function loadSubmittedRegistrationsByMemberId(
@@ -256,6 +297,8 @@ async function loadSubmittedRegistrationsByMemberId(
       updatedAt: schema.curlingRegistrations.updated_at,
       desiredLeagueCount: schema.curlingRegistrations.desired_league_count,
       returningMemberAnswer: schema.curlingRegistrations.returning_member_answer,
+      submittedAt: schema.curlingRegistrations.submitted_at,
+      specialLinkId: schema.curlingRegistrations.special_link_id,
     })
     .from(schema.curlingRegistrations)
     .where(
@@ -274,6 +317,8 @@ async function loadSubmittedRegistrationsByMemberId(
       id: row.id,
       desiredLeagueCount: row.desiredLeagueCount,
       returningMemberAnswer: row.returningMemberAnswer,
+      submittedAt: row.submittedAt ?? null,
+      specialLinkId: row.specialLinkId ?? null,
     });
   }
   return registrationsByMemberId;

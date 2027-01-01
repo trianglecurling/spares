@@ -29,7 +29,7 @@ describe('registrationRosterService', () => {
 });
 
 describe('roster placements derived from the priority list', () => {
-  test('only guaranteed entries reach the roster, tagged by how they were earned', () => {
+  test('only guaranteed returns reach the roster; fallbacks stay held off the roster', () => {
     const context = registrationContext({
       desiredLeagueCount: 3,
       priorities: [
@@ -49,7 +49,9 @@ describe('roster placements derived from the priority list', () => {
 
     expect(guaranteedPlacementsFromEvaluation(evaluateLeaguePriorities(context))).toEqual([
       { leagueId: 100, placementType: 'guaranteed_return' },
-      { leagueId: 102, placementType: 'guaranteed_fallback' },
+    ]);
+    expect(rosterPlacementsForRegistration(context, evaluateLeaguePriorities(context))).toEqual([
+      { leagueId: 100, placementType: 'guaranteed_return' },
     ]);
   });
 

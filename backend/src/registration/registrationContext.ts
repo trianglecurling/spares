@@ -112,6 +112,8 @@ export type ExistingWaitlistEntry = {
 export type CompletedLeagueSession = {
   leagueId: number;
   seasonKey: string;
+  /** Temporary sabbatical-fill seats still count as experience, but not as return participation. */
+  isTemporarySabbaticalFill?: boolean;
 };
 
 export type DiscountClaims = {

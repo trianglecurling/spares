@@ -811,12 +811,16 @@ export async function leagueSetupRoutes(fastify: FastifyInstance) {
 
       const includePlacement = memberCanViewRosterPlacement(member);
       const sessionLeagueCountByMemberId = new Map<number, number>();
+      const predecessorTemporaryFillMemberIds = new Set<number>();
       if (includePlacement && rosterMemberIds.length > 0) {
         const [leagueRow] = (await db
-          .select({ sessionId: schema.leagues.session_id })
+          .select({
+            sessionId: schema.leagues.session_id,
+            predecessorLeagueId: schema.leagues.predecessor_league_id,
+          })
           .from(schema.leagues)
           .where(eq(schema.leagues.id, leagueId))
-          .limit(1)) as { sessionId: number | null }[];
+          .limit(1)) as { sessionId: number | null; predecessorLeagueId: number | null }[];
         if (leagueRow?.sessionId != null) {
           const countRows = (await db
             .select({
@@ -834,6 +838,21 @@ export async function leagueSetupRoutes(fastify: FastifyInstance) {
             .groupBy(schema.leagueRoster.member_id)) as { memberId: number; count: number }[];
           for (const row of countRows) {
             sessionLeagueCountByMemberId.set(row.memberId, Number(row.count) || 0);
+          }
+        }
+        if (leagueRow?.predecessorLeagueId != null) {
+          const predecessorFillRows = (await db
+            .select({ memberId: schema.leagueRoster.member_id })
+            .from(schema.leagueRoster)
+            .where(
+              and(
+                eq(schema.leagueRoster.league_id, leagueRow.predecessorLeagueId),
+                inArray(schema.leagueRoster.member_id, rosterMemberIds),
+                eq(schema.leagueRoster.is_temporary_sabbatical_fill, 1),
+              ),
+            )) as { memberId: number }[];
+          for (const row of predecessorFillRows) {
+            predecessorTemporaryFillMemberIds.add(row.memberId);
           }
         }
       }
@@ -855,6 +874,7 @@ export async function leagueSetupRoutes(fastify: FastifyInstance) {
             ? deriveRosterPlacementSource({
                 placementType: row.placement_type,
                 sessionLeagueCount: sessionLeagueCountByMemberId.get(row.member_id) ?? 1,
+                predecessorWasTemporaryFill: predecessorTemporaryFillMemberIds.has(row.member_id),
               })
             : null,
           isTemporarySabbaticalFill: includePlacement

@@ -168,9 +168,11 @@ After priority registration closes, staff may process waitlists.
 
 Placement priority for standard leagues is:
 
-1. Guaranteed returns, guaranteed fallbacks, and sabbatical returns are resolved
-   first. These are already rostered at submit.
+1. Guaranteed returns and sabbatical returns are resolved first. Guaranteed
+   returns are already rostered at submit. Guaranteed fallbacks hold a seat
+   but stay off the roster until higher choices fail.
 2. Remaining permanent spots are offered to the waitlist in queue order.
+   Fallback holds are not treated as open vacancies.
 3. Temporary sabbatical spots are offered to the waitlist separately.
 
 Permanent vacancies are filled before temporary sabbatical-fill vacancies.

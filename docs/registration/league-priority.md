@@ -96,7 +96,7 @@ live as the registrant reorders, adds, or removes leagues.
 | --- | --- |
 | Guaranteed return | The spot is held. Billed immediately. Priority registration only. |
 | Guaranteed entry | Play-in display of a held guarantee when the declared team cleared the TLINE bar. Same underlying `guaranteed_return` label. Billed immediately. Priority registration only. |
-| Guaranteed fallback | The spot is held as a backstop if higher choices do not come through. Billed immediately. Priority registration only. |
+| Guaranteed fallback | The spot is held as a backstop if higher choices do not come through. Billed immediately. Not rostered at submit. Priority registration only. |
 | Available | The league currently has vacancies. Billed immediately. Priority registration instructional programs only. |
 | Waitlisted | Queued on the league waitlist. Not billed until placed. Temporary sabbatical-fill vacancies are waitlisted here; those spots are offered only through the waitlist. |
 | Subject to availability | Wanted, not waitlisted, and not yet confirmed. Includes a third league below two guaranteed returns, a leftover with no waitlist, a full instructional program, and every Open registration league selection. Not billed until placed. |
@@ -105,9 +105,10 @@ live as the registrant reorders, adds, or removes leagues.
 ### Return eligibility
 
 An entry is *return eligible* when the registrant holds a return right for that
-league: they played the configured predecessor league, or they hold a qualifying
-sabbatical right in that lineage, and registration is in the priority state. See
-`eligibility.md`.
+league: they played the configured predecessor league in a permanent spot, or
+they hold a qualifying sabbatical right in that lineage, and registration is in
+the priority state. A temporary sabbatical-fill spot does not create a return
+right. See `eligibility.md`.
 
 A play-in based league is return eligible only when the registrant's declared
 entry team has a complete roster and clears the TLINE guarantee bar. See
@@ -403,13 +404,15 @@ See `payment-decision.md` and `fee-calculation.md`.
 
 ## Placement
 
-Guaranteed returns, guaranteed fallbacks, and priority-registration available
-instructional entries are placed on the league roster at submit. Waitlisted
+Guaranteed returns and priority-registration available instructional entries
+are placed on the league roster at submit. Guaranteed fallbacks are billed and
+hold a seat, but they stay off the roster until higher choices fail. Waitlisted
 entries, play-in misses, subject-to-availability leftovers (including every
 Open registration league selection), and temporary sabbatical-fill vacancies are
 resolved after priority registration closes, in the order described in
-`staff-operations.md`. Temporary sabbatical-fill spots are offered only
-through the waitlist.
+`staff-operations.md`. A last-session temporary sabbatical-fill spot does not
+create a return right; those registrants join the waitlist instead of the
+roster. Temporary sabbatical-fill spots are offered only through the waitlist.
 Entries ranked below a registrant's desired count are only placed if room
 remains after everyone's higher-priority demand has been satisfied.
 

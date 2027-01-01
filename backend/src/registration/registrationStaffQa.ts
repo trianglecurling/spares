@@ -18,6 +18,7 @@ import { RegistrationStaffValidationError } from './registrationStaffService.js'
 import { memberContactEmails } from '../utils/memberParentEmail.js';
 import { getScheduleRegistrationWindow } from './registrationShellService.js';
 import { parseTeamRosterPlacements } from './waitlistTeamRoster.js';
+import { isPermanentRosterSeat } from './permanentRosterSeat.js';
 
 export const RETURNING_PLAYER_QA_STATUSES = [
   'not_yet_registered',
@@ -537,21 +538,23 @@ export async function getStaffReturningPlayersQa(input: {
     sessionName: predecessor.sessionName,
   };
 
-  const rosterRows = await db
-    .select({
-      memberId: schema.leagueRoster.member_id,
-      isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
-      memberName: schema.members.name,
-      firstName: schema.members.first_name,
-      lastName: schema.members.last_name,
-      email: schema.members.email,
-      guardian_email: schema.members.guardian_email,
-      date_of_birth: schema.members.date_of_birth,
-      lifetimeMember: schema.members.lifetime_member,
-    })
-    .from(schema.leagueRoster)
-    .innerJoin(schema.members, eq(schema.leagueRoster.member_id, schema.members.id))
-    .where(eq(schema.leagueRoster.league_id, predecessor.id));
+  const rosterRows = (
+    await db
+      .select({
+        memberId: schema.leagueRoster.member_id,
+        isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
+        memberName: schema.members.name,
+        firstName: schema.members.first_name,
+        lastName: schema.members.last_name,
+        email: schema.members.email,
+        guardian_email: schema.members.guardian_email,
+        date_of_birth: schema.members.date_of_birth,
+        lifetimeMember: schema.members.lifetime_member,
+      })
+      .from(schema.leagueRoster)
+      .innerJoin(schema.members, eq(schema.leagueRoster.member_id, schema.members.id))
+      .where(eq(schema.leagueRoster.league_id, predecessor.id))
+  ).filter((row) => isPermanentRosterSeat(row.isTemporarySabbaticalFill));
 
   const memberIds = [...new Set(rosterRows.map((row) => row.memberId))];
   if (memberIds.length === 0) {
@@ -609,10 +612,12 @@ export async function getStaffReturningPlayersQa(input: {
     .select({
       memberId: schema.leagueRoster.member_id,
       leagueId: schema.leagueRoster.league_id,
+      isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
     })
     .from(schema.leagueRoster)
     .where(inArray(schema.leagueRoster.member_id, memberIds));
   for (const row of participationRows) {
+    if (!isPermanentRosterSeat(row.isTemporarySabbaticalFill)) continue;
     const set = participatedByMemberId.get(row.memberId) ?? new Set<number>();
     set.add(row.leagueId);
     participatedByMemberId.set(row.memberId, set);
@@ -662,11 +667,17 @@ export async function getStaffReturningPlayersQa(input: {
       .select({
         memberId: schema.leagueRoster.member_id,
         predecessorLeagueId: schema.leagueRoster.league_id,
+        isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
       })
       .from(schema.leagueRoster)
       .where(inArray(schema.leagueRoster.league_id, predecessorIds));
     const membersByPredecessorId = new Map<number, Set<number>>();
+    const temporaryFillKeys = new Set<string>();
     for (const row of eligibleRows) {
+      if (!isPermanentRosterSeat(row.isTemporarySabbaticalFill)) {
+        temporaryFillKeys.add(`${row.predecessorLeagueId}:${row.memberId}`);
+        continue;
+      }
       const set = membersByPredecessorId.get(row.predecessorLeagueId) ?? new Set<number>();
       set.add(row.memberId);
       membersByPredecessorId.set(row.predecessorLeagueId, set);
@@ -680,6 +691,7 @@ export async function getStaffReturningPlayersQa(input: {
       .innerJoin(schema.leagueTeams, eq(schema.teamMembers.team_id, schema.leagueTeams.id))
       .where(inArray(schema.leagueTeams.league_id, predecessorIds));
     for (const row of teamMemberRows) {
+      if (temporaryFillKeys.has(`${row.predecessorLeagueId}:${row.memberId}`)) continue;
       const set = membersByPredecessorId.get(row.predecessorLeagueId) ?? new Set<number>();
       set.add(row.memberId);
       membersByPredecessorId.set(row.predecessorLeagueId, set);

@@ -1781,6 +1781,7 @@ function quotaRankForLeague(
 function predecessorMembersByLeague(snapshot: RosterRebuildSnapshot): Map<number, Set<number>> {
   const map = new Map<number, Set<number>>();
   for (const row of snapshot.predecessorRosters) {
+    if (row.isTemporarySabbaticalFill) continue;
     const set = map.get(row.leagueId) ?? new Set<number>();
     set.add(row.memberId);
     map.set(row.leagueId, set);

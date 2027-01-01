@@ -131,8 +131,11 @@ To receive a guaranteed return, the member must register during priority registr
 A held league spot granted for a return-eligible league ranked 3rd or lower on
 the priority list, when fewer than two guaranteed returns were granted.
 
-A guaranteed fallback is billed and rostered exactly like a guaranteed return.
-The difference is intent: the registrant would rather have a higher-ranked
+A guaranteed fallback is billed immediately and holds a league seat, exactly
+like a guaranteed return. It is not placed on the roster at submit. The roster
+shows people who are actually in the league; a fallback stays off the roster
+until higher choices fail and the held seat is used. The difference from a
+guaranteed return is intent: the registrant would rather have a higher-ranked
 league and keeps the fallback if those do not come through.
 
 Play-in based leagues never receive a guaranteed fallback.

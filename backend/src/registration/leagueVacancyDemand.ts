@@ -28,6 +28,8 @@ export type EarmarkedDemandListing = {
   memberId: number | null;
   priorityRank: number;
   desiredLeagueCount: number | null;
+  /** Guaranteed fallbacks reserve a seat even when ranked below the desired count. */
+  holdsRegardlessOfDesiredCount?: boolean;
 };
 
 export type OccupiedVacancyHolders = {
@@ -47,7 +49,7 @@ export function countEarmarkedRegistrationDemand(
 ): Map<number, number> {
   const holdersByLeague = new Map<number, Set<string>>();
   for (const listing of listings) {
-    if (!priorityListingEarnsVacancyHold(listing)) continue;
+    if (!listing.holdsRegardlessOfDesiredCount && !priorityListingEarnsVacancyHold(listing)) continue;
     const rostered = occupied.rosteredMemberIdsByLeagueId.get(listing.leagueId);
     if (listing.memberId != null && rostered?.has(listing.memberId)) continue;
     const waitlistedMembers = occupied.waitlistedMemberIdsByLeagueId.get(listing.leagueId);
@@ -106,6 +108,9 @@ export async function loadEarmarkedRegistrationDemandByLeagueId(
     .where(and(...listingFilters));
 
   if (listingRows.length === 0) return counts;
+
+  const { markGuaranteedFallbackVacancyHolds } = await import('./guaranteedFallbackVacancyHolds.js');
+  await markGuaranteedFallbackVacancyHolds(listingRows);
 
   const [rosterRows, waitlistRows] = await Promise.all([
     db

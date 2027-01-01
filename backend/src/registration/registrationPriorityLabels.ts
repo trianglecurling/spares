@@ -2,6 +2,11 @@
  * Shared guarantee-label evaluation used by staff QA and the league roster
  * page. Builds `labelPriorityEntries` candidates from stored priorities plus
  * return rights; labels themselves are never stored.
+ *
+ * Callers must pass the registration state that applied when the registration
+ * was submitted. Open registration labels every league choice subject to
+ * availability, which is correct for a live open-period signup and wrong for a
+ * priority returner whose seat is already held.
  */
 import {
   labelPriorityEntries,

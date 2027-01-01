@@ -154,6 +154,7 @@ A registrant holds a return right for a league only if:
 - The registrant is a returning member.
 - The target league has a configured predecessor relationship where relevant.
 - The registrant participated in the predecessor league or has a qualifying sabbatical right.
+- Participation in a temporary sabbatical-fill spot does not create a return right.
 - For a play-in based league, the declared entry team has a full roster and
   clears the TLINE guarantee bar.
 

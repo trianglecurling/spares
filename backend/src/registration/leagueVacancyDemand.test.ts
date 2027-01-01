@@ -36,6 +36,23 @@ describe('earmarked registration demand', () => {
     waitlistedRegistrationIdsByLeagueId: new Map<number, Set<number>>(),
   };
 
+  test('a guaranteed fallback still holds a seat when ranked below the desired count', () => {
+    const counts = countEarmarkedRegistrationDemand(
+      [
+        listing({
+          leagueId: 10,
+          registrationId: 1,
+          memberId: 101,
+          priorityRank: 3,
+          desiredLeagueCount: 2,
+          holdsRegardlessOfDesiredCount: true,
+        }),
+      ],
+      emptyOccupied,
+    );
+    expect(counts.get(10)).toBe(1);
+  });
+
   test('counts people who listed a league but are not on the roster or waitlist', () => {
     const counts = countEarmarkedRegistrationDemand(
       [

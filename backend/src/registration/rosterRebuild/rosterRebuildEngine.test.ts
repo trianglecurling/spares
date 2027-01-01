@@ -152,6 +152,29 @@ describe('stage returning', () => {
     expect(result.notes.some((note) => note.code === 'returner_rank_3_plus' && note.leagueId === 3)).toBe(true);
   });
 
+  test('does not treat a last-session temporary fill as a returning member', () => {
+    const hump = league({ id: 1, name: 'Hump Day', category: 'normal' });
+    const result = runRosterRebuildStage(
+      snapshot({
+        leagues: [hump],
+        members: membersMap(member({ memberId: 10, name: 'Xavier' })),
+        predecessorRosters: [
+          { leagueId: 101, memberId: 10, placementType: 'temporary_sabbatical_fill', isTemporarySabbaticalFill: true, sourceRegistrationId: null },
+        ],
+        registrations: [
+          registration({
+            id: 1,
+            memberId: 10,
+            desiredLeagueCount: 1,
+            priorities: [{ leagueId: 1, rank: 1, teammateMemberIds: [], teammateText: null }],
+          }),
+        ],
+      }),
+      'returning',
+    );
+    expect(result.placements).toEqual([]);
+  });
+
   test('caps two returning leagues at desired count 1', () => {
     const hump = league({ id: 1, name: 'Hump Day', category: 'normal' });
     const sunday = league({ id: 2, name: 'Sunday Morning', category: 'normal' });

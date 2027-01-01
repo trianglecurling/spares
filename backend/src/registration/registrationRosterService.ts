@@ -12,10 +12,11 @@ type DbExecutor = Pick<
 >;
 
 /**
- * A league spot committed at submit. Guaranteed returns/fallbacks and
- * available entries come from the priority list. Temporary sabbatical-fill
- * spots are placed only from a waitlist offer. Junior Recreational uses
- * `new_placement` because that program never goes through the priority list.
+ * A league spot committed at submit. Guaranteed returns and available entries
+ * come from the priority list. Guaranteed fallbacks hold a seat but stay off
+ * the roster until higher choices fail. Temporary sabbatical-fill spots are
+ * placed only from a waitlist offer. Junior Recreational uses `new_placement`
+ * because that program never goes through the priority list.
  */
 export type GuaranteedPlacement = {
   leagueId: number;
@@ -212,10 +213,10 @@ export function guaranteedPlacementsFromEvaluation(evaluation: {
   entries: Array<{ leagueId: number; guaranteed: boolean; label: string }>;
 }): GuaranteedPlacement[] {
   return evaluation.entries
-    .filter((entry) => entry.guaranteed)
+    .filter((entry) => entry.guaranteed && entry.label !== 'guaranteed_fallback')
     .map((entry) => ({
       leagueId: entry.leagueId,
-      placementType: entry.label === 'guaranteed_fallback' ? ('guaranteed_fallback' as const) : ('guaranteed_return' as const),
+      placementType: 'guaranteed_return' as const,
     }));
 }
 

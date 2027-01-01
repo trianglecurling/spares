@@ -59,8 +59,10 @@ After priority registration:
 
 For standard leagues, staff must process placements in this order:
 
-1. Guaranteed returns and sabbatical returns.
-2. Permanent vacancies from the waitlist.
+1. Guaranteed returns and sabbatical returns. Guaranteed fallbacks hold a seat
+   but stay off the roster until higher choices fail.
+2. Permanent vacancies from the waitlist. Fallback holds are not open
+   vacancies.
 3. Temporary sabbatical-fill vacancies from the waitlist.
 4. Third-league interest, manually and only after first/second league demand is
    satisfied.

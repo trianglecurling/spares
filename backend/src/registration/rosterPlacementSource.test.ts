@@ -11,6 +11,23 @@ describe('deriveRosterPlacementSource', () => {
     ).toBe('league_returner');
   });
 
+  test('does not treat a last-session temporary fill as a league returner', () => {
+    expect(
+      deriveRosterPlacementSource({
+        placementType: 'guaranteed_return',
+        sessionLeagueCount: 1,
+        predecessorWasTemporaryFill: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveRosterPlacementSource({
+        placementType: 'guaranteed_fallback',
+        sessionLeagueCount: 2,
+        predecessorWasTemporaryFill: true,
+      }),
+    ).toBeNull();
+  });
+
   test('maps waitlist type to waitlist add even when the member has three leagues', () => {
     expect(
       deriveRosterPlacementSource({ placementType: 'waitlist', sessionLeagueCount: 3 }),

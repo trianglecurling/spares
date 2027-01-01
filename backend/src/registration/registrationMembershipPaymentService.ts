@@ -49,6 +49,7 @@ import {
 } from './registrationContext.js';
 import { omitLeaveBehindSelectionsForListedLeagues, leaguePriorityGuaranteeLabelText } from './leaguePriorityRules.js';
 import { evaluateLeaguePriorities, type LeaguePriorityEvaluation } from './leaguePriorityEvaluation.js';
+import { isPermanentRosterSeat } from './permanentRosterSeat.js';
 import { formatRegistrationTeammatesDisplay, sendRegistrationEmailForDashboard, type RegistrationEmailPayload, type RegistrationMessageType, type RegistrationReceiptLineItem } from './registrationEmailService.js';
 import {
   assertStaffEditableRegistration,
@@ -759,6 +760,7 @@ async function loadCompletedSessions(memberId: number): Promise<RegistrationCont
     .select({
       leagueId: schema.leagueRoster.league_id,
       seasonKey: schema.curlingSeasons.name,
+      isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
     })
     .from(schema.leagueRoster)
     .innerJoin(schema.leagues, eq(schema.leagueRoster.league_id, schema.leagues.id))
@@ -771,7 +773,16 @@ async function loadCompletedSessions(memberId: number): Promise<RegistrationCont
   return rows.map((row) => ({
     leagueId: row.leagueId,
     seasonKey: row.seasonKey,
+    isTemporarySabbaticalFill: !isPermanentRosterSeat(row.isTemporarySabbaticalFill),
   }));
+}
+
+function returnParticipationLeagueIds(
+  completedSessions: RegistrationContext['experience']['completedSessions'],
+): number[] {
+  return completedSessions
+    .filter((session) => session.isTemporarySabbaticalFill !== true)
+    .map((session) => session.leagueId);
 }
 
 async function loadLeaguesForSession(
@@ -902,12 +913,18 @@ async function loadReturnEligibleMemberIdsByLeagueId(
     .select({
       memberId: schema.leagueRoster.member_id,
       leagueId: schema.leagueRoster.league_id,
+      isTemporarySabbaticalFill: schema.leagueRoster.is_temporary_sabbatical_fill,
     })
     .from(schema.leagueRoster)
     .where(inArray(schema.leagueRoster.league_id, predecessorIds));
 
   const membersByPredecessor = new Map<number, Set<number>>();
+  const temporaryFillKeys = new Set<string>();
   for (const row of rosterRows) {
+    if (!isPermanentRosterSeat(row.isTemporarySabbaticalFill)) {
+      temporaryFillKeys.add(`${row.leagueId}:${row.memberId}`);
+      continue;
+    }
     const set = membersByPredecessor.get(row.leagueId) ?? new Set<number>();
     set.add(row.memberId);
     membersByPredecessor.set(row.leagueId, set);
@@ -922,6 +939,7 @@ async function loadReturnEligibleMemberIdsByLeagueId(
     .innerJoin(schema.leagueTeams, eq(schema.teamMembers.team_id, schema.leagueTeams.id))
     .where(inArray(schema.leagueTeams.league_id, predecessorIds));
   for (const row of teamMemberRows) {
+    if (temporaryFillKeys.has(`${row.leagueId}:${row.memberId}`)) continue;
     const set = membersByPredecessor.get(row.leagueId) ?? new Set<number>();
     set.add(row.memberId);
     membersByPredecessor.set(row.leagueId, set);
@@ -1220,7 +1238,7 @@ async function buildRegistrationContextFromSourceRow(
   const leagues = filterLeaguesForSpecialLink(loadedLeagues, specialLinkConstraints);
   const selections = omitLeaveBehindSelectionsForListedLeagues(loadedSelections, priorities, leagues);
   const participatedLeagueIds = Array.from(
-    new Set([...options.completedSessions.map((session) => session.leagueId), ...activeLeagueIds])
+    new Set([...returnParticipationLeagueIds(options.completedSessions), ...activeLeagueIds])
   );
 
   const returnEligibleMemberIdsByLeagueId =
@@ -2164,7 +2182,7 @@ function isFutureTimestamp(value: unknown): boolean {
  * carrying the rank and desired league count the offer coordinator needs to
  * decide who gets offered what.
  */
-async function persistRegistrationWaitlists(input: {
+export async function persistRegistrationWaitlists(input: {
   tx: any;
   registrationId: number;
   actorMemberId: number;
