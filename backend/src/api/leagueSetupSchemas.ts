@@ -189,8 +189,11 @@ export const declaredByotTeamMemberSchema = {
     memberName: { type: ['string', 'null'] },
     pendingName: { type: ['string', 'null'] },
     onLeagueRoster: { type: 'boolean' },
+    hasSubmittedRegistration: { type: 'boolean' },
+    guaranteeLabel: { ...leaguePriorityGuaranteeLabelSchema, nullable: true },
+    priorityRank: { type: ['number', 'null'] },
   },
-  required: ['memberId', 'memberName', 'pendingName', 'onLeagueRoster'],
+  required: ['memberId', 'memberName', 'pendingName', 'onLeagueRoster', 'hasSubmittedRegistration'],
 } as const;
 
 export const declaredByotTeamSchema = {

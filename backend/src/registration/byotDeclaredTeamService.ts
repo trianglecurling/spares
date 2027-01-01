@@ -363,6 +363,9 @@ export async function loadDeclaredByotTeamsForLeague(input: {
 
 export type LeagueDeclaredByotTeamMember = ByotDeclaredTeamMember & {
   onLeagueRoster: boolean;
+  hasSubmittedRegistration: boolean;
+  guaranteeLabel?: string | null;
+  priorityRank?: number | null;
 };
 
 export type LeagueDeclaredByotTeam = {
@@ -380,11 +383,13 @@ export type LeagueDeclaredByotTeam = {
  */
 export async function listDeclaredByotTeamsForLeagueRoster(
   leagueId: number,
+  options?: { includeGuaranteeLabels?: boolean },
 ): Promise<LeagueDeclaredByotTeam[] | null> {
   const { db, schema } = getDrizzleDb();
   const [league] = await db
     .select({
       id: schema.leagues.id,
+      sessionId: schema.leagues.session_id,
       leagueType: schema.leagues.league_type,
       isPlayInBased: schema.leagues.is_play_in_based,
       waitlistId: schema.leagues.waitlist_id,
@@ -406,21 +411,72 @@ export async function listDeclaredByotTeamsForLeagueRoster(
     .from(schema.leagueRoster)
     .where(eq(schema.leagueRoster.league_id, leagueId));
   const rosterIds = new Set(rosterRows.map((row) => row.memberId));
+  const declaredMemberIds = [
+    ...new Set(
+      teams.flatMap((team) => team.members.map((member) => member.memberId).filter((id): id is number => id != null)),
+    ),
+  ];
+  const submittedMemberIds = await loadSubmittedRegistrationMemberIds(league.sessionId, declaredMemberIds);
+  const statusByMemberId =
+    options?.includeGuaranteeLabels === true
+      ? await loadDeclaredTeamGuaranteeLabels(leagueId, declaredMemberIds)
+      : new Map<number, { guaranteeLabel: string; priorityRank: number }>();
 
   return teams
     .map((team) => ({
       id: team.id,
       createdByMemberId: team.createdByMemberId,
       createdByName: team.createdByName,
-      members: team.members.map((member) => ({
-        ...member,
-        onLeagueRoster: member.memberId != null && rosterIds.has(member.memberId),
-      })),
+      members: team.members.map((member) => {
+        const status = member.memberId != null ? statusByMemberId.get(member.memberId) : undefined;
+        return {
+          ...member,
+          onLeagueRoster: member.memberId != null && rosterIds.has(member.memberId),
+          hasSubmittedRegistration: member.memberId != null && submittedMemberIds.has(member.memberId),
+          guaranteeLabel: status?.guaranteeLabel ?? null,
+          priorityRank: status?.priorityRank ?? null,
+        };
+      }),
     }))
     .filter(
       (team) =>
         team.members.length > 1 && team.members.some((member) => member.onLeagueRoster),
     );
+}
+
+async function loadSubmittedRegistrationMemberIds(
+  sessionId: number | null,
+  memberIds: number[],
+): Promise<Set<number>> {
+  const submitted = new Set<number>();
+  if (sessionId == null || memberIds.length === 0) return submitted;
+  const { db, schema } = getDrizzleDb();
+  const rows = await db
+    .select({
+      memberId: schema.curlingRegistrations.curler_member_id,
+      status: schema.curlingRegistrations.status,
+    })
+    .from(schema.curlingRegistrations)
+    .where(
+      and(
+        eq(schema.curlingRegistrations.session_id, sessionId),
+        inArray(schema.curlingRegistrations.curler_member_id, memberIds),
+        inArray(schema.curlingRegistrations.status, [...ROSTER_COMMIT_REGISTRATION_STATUS_LIST]),
+      ),
+    );
+  for (const row of rows) {
+    if (row.memberId != null) submitted.add(row.memberId);
+  }
+  return submitted;
+}
+
+async function loadDeclaredTeamGuaranteeLabels(
+  leagueId: number,
+  memberIds: number[],
+): Promise<Map<number, { guaranteeLabel: string; priorityRank: number }>> {
+  if (memberIds.length === 0) return new Map();
+  const { loadRosterRegistrationStatuses } = await import('./rosterRegistrationStatusService.js');
+  return loadRosterRegistrationStatuses(leagueId, memberIds);
 }
 
 export function dedupeByotTeams(teams: ByotDeclaredTeam[]): ByotDeclaredTeam[] {

@@ -14165,6 +14165,7 @@
                               "available",
                               "temporary_spot_available",
                               "waitlisted",
+                              "play_in_rules_dependent",
                               "subject_to_availability",
                               "superfluous"
                             ]
@@ -14395,13 +14396,38 @@
                             },
                             "onLeagueRoster": {
                               "type": "boolean"
+                            },
+                            "hasSubmittedRegistration": {
+                              "type": "boolean"
+                            },
+                            "guaranteeLabel": {
+                              "type": "string",
+                              "enum": [
+                                "guaranteed_return",
+                                "awaiting_roster_entry",
+                                "guaranteed_fallback",
+                                "available",
+                                "temporary_spot_available",
+                                "waitlisted",
+                                "play_in_rules_dependent",
+                                "subject_to_availability",
+                                "superfluous"
+                              ],
+                              "nullable": true
+                            },
+                            "priorityRank": {
+                              "type": [
+                                "null",
+                                "number"
+                              ]
                             }
                           },
                           "required": [
                             "memberId",
                             "memberName",
                             "pendingName",
-                            "onLeagueRoster"
+                            "onLeagueRoster",
+                            "hasSubmittedRegistration"
                           ]
                         }
                       }

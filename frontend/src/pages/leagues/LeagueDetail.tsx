@@ -40,6 +40,7 @@ import {
 } from '../../utils/leagueSchedule';
 import { namedCopyEmailEntries } from '../../utils/memberParentEmail';
 import {
+  declaredTeamMemberIsUnregistered,
   declaredTeamMemberLabel,
   rosterMembersNotOnDeclaredTeams,
   type LeagueDeclaredTeam,
@@ -3855,14 +3856,14 @@ export default function LeagueDetail() {
                                       <td className="app-table-td">
                                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-gray-800 dark:text-gray-200">
                                           <span>{declaredTeamMemberLabel(member)}</span>
-                                          {!member.onLeagueRoster ? (
+                                          {declaredTeamMemberIsUnregistered(member) ? (
                                             <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
                                               Not yet registered
                                             </span>
                                           ) : (
                                             <RosterGuaranteeChip
-                                              guaranteeLabel={rosterEntry?.guaranteeLabel}
-                                              priorityRank={rosterEntry?.priorityRank}
+                                              guaranteeLabel={rosterEntry?.guaranteeLabel ?? member.guaranteeLabel}
+                                              priorityRank={rosterEntry?.priorityRank ?? member.priorityRank}
                                               league={league}
                                             />
                                           )}
@@ -3911,7 +3912,7 @@ export default function LeagueDetail() {
                                 <div className="min-w-0">
                                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-gray-800 dark:text-gray-200">
                                     <span>{declaredTeamMemberLabel(member)}</span>
-                                    {!member.onLeagueRoster ? (
+                                    {declaredTeamMemberIsUnregistered(member) ? (
                                       <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
                                         Not yet registered
                                       </span>

@@ -7957,7 +7957,7 @@ export interface paths {
                             parentEmail: null | string;
                             assignedTeamId: null | number;
                             assignedTeamName: null | string;
-                            guaranteeLabel: null | ("guaranteed_return" | "awaiting_roster_entry" | "guaranteed_fallback" | "available" | "temporary_spot_available" | "waitlisted" | "subject_to_availability" | "superfluous");
+                            guaranteeLabel: null | ("guaranteed_return" | "awaiting_roster_entry" | "guaranteed_fallback" | "available" | "temporary_spot_available" | "waitlisted" | "play_in_rules_dependent" | "subject_to_availability" | "superfluous");
                             priorityRank: null | number;
                             placementSource: null | ("league_returner" | "waitlist_add" | "third_league");
                             isTemporarySabbaticalFill: boolean;
@@ -8046,6 +8046,10 @@ export interface paths {
                                 memberName: null | string;
                                 pendingName: null | string;
                                 onLeagueRoster: boolean;
+                                hasSubmittedRegistration: boolean;
+                                /** @enum {string|null} */
+                                guaranteeLabel?: "guaranteed_return" | "awaiting_roster_entry" | "guaranteed_fallback" | "available" | "temporary_spot_available" | "waitlisted" | "play_in_rules_dependent" | "subject_to_availability" | "superfluous" | null;
+                                priorityRank?: null | number;
                             }[];
                         }[];
                     };

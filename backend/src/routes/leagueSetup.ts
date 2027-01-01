@@ -916,7 +916,9 @@ export async function leagueSetupRoutes(fastify: FastifyInstance) {
       const { listDeclaredByotTeamsForLeagueRoster } = await import(
         '../registration/byotDeclaredTeamService.js'
       );
-      const teams = await listDeclaredByotTeamsForLeagueRoster(leagueId);
+      const teams = await listDeclaredByotTeamsForLeagueRoster(leagueId, {
+        includeGuaranteeLabels: await hasLeagueSetupAccess(member, leagueId),
+      });
       if (teams == null) {
         return reply.code(404).send({ error: 'League not found.' });
       }

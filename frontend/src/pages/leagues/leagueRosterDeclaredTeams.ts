@@ -3,7 +3,25 @@ export type LeagueDeclaredTeamMember = {
   memberName: string | null;
   pendingName: string | null;
   onLeagueRoster: boolean;
+  hasSubmittedRegistration?: boolean;
+  guaranteeLabel?:
+    | 'guaranteed_return'
+    | 'awaiting_roster_entry'
+    | 'guaranteed_fallback'
+    | 'available'
+    | 'temporary_spot_available'
+    | 'waitlisted'
+    | 'play_in_rules_dependent'
+    | 'subject_to_availability'
+    | 'superfluous'
+    | null;
+  priorityRank?: number | null;
 };
+
+/** True when a declared teammate has not submitted a registration for this session. */
+export function declaredTeamMemberIsUnregistered(member: LeagueDeclaredTeamMember): boolean {
+  return !member.onLeagueRoster && member.hasSubmittedRegistration !== true;
+}
 
 export type LeagueDeclaredTeam = {
   id: number;
