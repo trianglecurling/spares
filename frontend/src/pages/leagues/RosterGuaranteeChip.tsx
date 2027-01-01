@@ -1,5 +1,8 @@
 import { GuaranteeChip } from '../../components/registration/GuaranteeChip';
-import { type LeaguePriorityGuaranteeLabel } from '../../components/registration/leaguePriorityShared';
+import {
+  shouldShowRosterGuaranteeChip,
+  type LeaguePriorityGuaranteeLabel,
+} from '../../components/registration/leaguePriorityShared';
 
 type RosterGuaranteeChipLeague = {
   isPlayInBased?: boolean;
@@ -16,6 +19,8 @@ export function RosterGuaranteeChip({
   priorityRank?: number | null;
   league?: RosterGuaranteeChipLeague | null;
 }) {
+  if (!shouldShowRosterGuaranteeChip(guaranteeLabel)) return null;
+
   return (
     <GuaranteeChip
       label={guaranteeLabel}

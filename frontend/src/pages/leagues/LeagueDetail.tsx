@@ -259,6 +259,7 @@ interface LeagueRosterMember {
     | 'available'
     | 'temporary_spot_available'
     | 'waitlisted'
+    | 'play_in_rules_dependent'
     | 'subject_to_availability'
     | 'superfluous'
     | null;
