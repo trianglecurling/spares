@@ -48,6 +48,10 @@ import {
 import { RosterGuaranteeChip } from './RosterGuaranteeChip';
 import { RosterPlacementChips } from './RosterPlacementChip';
 import {
+  LeagueRosterPotentialsSection,
+  type LeagueRosterPotentials,
+} from './LeagueRosterPotentials';
+import {
   buildLeagueRosterTsv,
   formatRosterClubTenure,
   formatRosterPreviousLeagues,
@@ -519,6 +523,7 @@ export default function LeagueDetail() {
   const [rosterExportTsv, setRosterExportTsv] = useState('');
   const rosterExportTsvId = useId();
   const [declaredTeams, setDeclaredTeams] = useState<LeagueDeclaredTeam[]>([]);
+  const [rosterPotentials, setRosterPotentials] = useState<LeagueRosterPotentials | null>(null);
   const [bulkRosterModalOpen, setBulkRosterModalOpen] = useState(false);
   const [bulkRosterNames, setBulkRosterNames] = useState('');
   const [bulkRosterSubmitting, setBulkRosterSubmitting] = useState(false);
@@ -772,17 +777,22 @@ export default function LeagueDetail() {
 
   const loadRoster = async () => {
     try {
-      const [rosterResponse, declaredResponse] = await Promise.all([
+      const [rosterResponse, declaredResponse, potentialsResponse] = await Promise.all([
         get('/leagues/{id}/roster', undefined, { id: String(numericLeagueId) }),
         get('/leagues/{id}/declared-teams', undefined, { id: String(numericLeagueId) }),
+        canManageSetup
+          ? get('/leagues/{id}/roster/potentials', undefined, { id: String(numericLeagueId) })
+          : Promise.resolve(null),
       ]);
       setRosterMembers(rosterResponse);
       setDeclaredTeams(declaredResponse);
+      setRosterPotentials(potentialsResponse);
       setPlacementHidden(false);
     } catch (error: unknown) {
       if (isLeagueProcessingForbiddenError(error)) {
         setRosterMembers([]);
         setDeclaredTeams([]);
+        setRosterPotentials(null);
         setPlacementHidden(true);
         return;
       }
@@ -921,6 +931,7 @@ export default function LeagueDetail() {
         teamsResult,
         rosterResult,
         declaredTeamsResult,
+        potentialsResult,
         managersResponse,
         sabbaticalsResponse,
         settingsResponse,
@@ -948,6 +959,17 @@ export default function LeagueDetail() {
             throw error;
           },
         ),
+        canManageSetup
+          ? get('/leagues/{id}/roster/potentials', undefined, { id: String(numericLeagueId) }).then(
+              (data) => ({ data, hidden: false as const }),
+              (error: unknown) => {
+                if (isLeagueProcessingForbiddenError(error)) {
+                  return { data: null as LeagueRosterPotentials | null, hidden: true as const };
+                }
+                throw error;
+              },
+            )
+          : Promise.resolve({ data: null as LeagueRosterPotentials | null, hidden: false as const }),
         get('/leagues/{id}/managers', undefined, { id: String(numericLeagueId) }),
         get('/leagues/{id}/sabbaticals', undefined, { id: String(numericLeagueId) }),
         (
@@ -971,7 +993,10 @@ export default function LeagueDetail() {
       setTeams(teamsResult.data);
       setRosterMembers(rosterResult.data);
       setDeclaredTeams(declaredTeamsResult.data);
-      setPlacementHidden(teamsResult.hidden || rosterResult.hidden || declaredTeamsResult.hidden);
+      setRosterPotentials(potentialsResult.data);
+      setPlacementHidden(
+        teamsResult.hidden || rosterResult.hidden || declaredTeamsResult.hidden || potentialsResult.hidden,
+      );
       setManagers(managersResponse);
       setSabbaticalMembers(sabbaticalsResponse);
       setLeagueSettings(
@@ -1516,7 +1541,10 @@ export default function LeagueDetail() {
   };
 
   const previousSessionLeaguesHeader = previousSessionLeaguesColumnLabel(
-    rosterMembers.find((entry) => entry.previousSessionName)?.previousSessionName,
+    rosterMembers.find((entry) => entry.previousSessionName)?.previousSessionName ??
+      rosterPotentials?.guaranteedFallbacks.find((entry) => entry.previousSessionName)?.previousSessionName ??
+      rosterPotentials?.waitlistCandidates.find((entry) => entry.previousSessionName)?.previousSessionName ??
+      rosterPotentials?.thirdOrHigherChoices.find((entry) => entry.previousSessionName)?.previousSessionName,
   );
 
   const handleOpenRosterExport = () => {
@@ -4059,6 +4087,14 @@ export default function LeagueDetail() {
               )}
             </div>
             )}
+
+            {canManageSetup && rosterPotentials ? (
+              <LeagueRosterPotentialsSection
+                potentials={rosterPotentials}
+                league={league}
+                previousSessionLeaguesHeader={previousSessionLeaguesHeader}
+              />
+            ) : null}
           </div>
           )
         )}

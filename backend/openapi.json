@@ -14446,6 +14446,418 @@
         }
       }
     },
+    "/leagues/{id}/roster/potentials": {
+      "get": {
+        "tags": [
+          "league-setup"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "guaranteedFallbacks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "memberId": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "parentEmail": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "guaranteeLabel": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "guaranteed_return",
+                                  "awaiting_roster_entry",
+                                  "guaranteed_fallback",
+                                  "available",
+                                  "temporary_spot_available",
+                                  "waitlisted",
+                                  "play_in_rules_dependent",
+                                  "subject_to_availability",
+                                  "superfluous"
+                                ]
+                              }
+                            ]
+                          },
+                          "priorityRank": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "inTuesdayPlayIn": {
+                            "type": "boolean"
+                          },
+                          "waitlistPosition": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "totalExperienceYears": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "clubTenure": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "new",
+                                      "years"
+                                    ]
+                                  },
+                                  "years": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "years"
+                                ]
+                              }
+                            ]
+                          },
+                          "previousSessionName": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "previousSessionLeagues": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "memberId",
+                          "name",
+                          "email",
+                          "parentEmail",
+                          "guaranteeLabel",
+                          "priorityRank",
+                          "inTuesdayPlayIn",
+                          "waitlistPosition",
+                          "totalExperienceYears",
+                          "clubTenure",
+                          "previousSessionName",
+                          "previousSessionLeagues"
+                        ]
+                      }
+                    },
+                    "waitlistCandidates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "memberId": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "parentEmail": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "guaranteeLabel": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "guaranteed_return",
+                                  "awaiting_roster_entry",
+                                  "guaranteed_fallback",
+                                  "available",
+                                  "temporary_spot_available",
+                                  "waitlisted",
+                                  "play_in_rules_dependent",
+                                  "subject_to_availability",
+                                  "superfluous"
+                                ]
+                              }
+                            ]
+                          },
+                          "priorityRank": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "inTuesdayPlayIn": {
+                            "type": "boolean"
+                          },
+                          "waitlistPosition": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "totalExperienceYears": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "clubTenure": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "new",
+                                      "years"
+                                    ]
+                                  },
+                                  "years": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "years"
+                                ]
+                              }
+                            ]
+                          },
+                          "previousSessionName": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "previousSessionLeagues": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "memberId",
+                          "name",
+                          "email",
+                          "parentEmail",
+                          "guaranteeLabel",
+                          "priorityRank",
+                          "inTuesdayPlayIn",
+                          "waitlistPosition",
+                          "totalExperienceYears",
+                          "clubTenure",
+                          "previousSessionName",
+                          "previousSessionLeagues"
+                        ]
+                      }
+                    },
+                    "thirdOrHigherChoices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "memberId": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "parentEmail": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "guaranteeLabel": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "guaranteed_return",
+                                  "awaiting_roster_entry",
+                                  "guaranteed_fallback",
+                                  "available",
+                                  "temporary_spot_available",
+                                  "waitlisted",
+                                  "play_in_rules_dependent",
+                                  "subject_to_availability",
+                                  "superfluous"
+                                ]
+                              }
+                            ]
+                          },
+                          "priorityRank": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "inTuesdayPlayIn": {
+                            "type": "boolean"
+                          },
+                          "waitlistPosition": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "totalExperienceYears": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "clubTenure": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "new",
+                                      "years"
+                                    ]
+                                  },
+                                  "years": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "years"
+                                ]
+                              }
+                            ]
+                          },
+                          "previousSessionName": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "previousSessionLeagues": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "memberId",
+                          "name",
+                          "email",
+                          "parentEmail",
+                          "guaranteeLabel",
+                          "priorityRank",
+                          "inTuesdayPlayIn",
+                          "waitlistPosition",
+                          "totalExperienceYears",
+                          "clubTenure",
+                          "previousSessionName",
+                          "previousSessionLeagues"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "guaranteedFallbacks",
+                    "waitlistCandidates",
+                    "thirdOrHigherChoices"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/leagues/{id}/roster/unassigned": {
       "get": {
         "tags": [

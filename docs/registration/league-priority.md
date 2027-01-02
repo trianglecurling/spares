@@ -406,7 +406,14 @@ See `payment-decision.md` and `fee-calculation.md`.
 
 Guaranteed returns and priority-registration available instructional entries
 are placed on the league roster at submit. Guaranteed fallbacks are billed and
-hold a seat, but they stay off the roster until higher choices fail. Waitlisted
+hold a seat, but they stay off the roster until higher choices fail. League
+managers can see those fallbacks, the top waitlist names who registered with
+the league on their priority list and still have room under
+`min(leagues requested, 2)`, and registrants who ranked the league third
+or higher, in the roster **Potentials** section. Third or higher rows show the
+choice rank rather than a waitlist label, because those seats are filled later
+by availability in club tenure order. The third-or-higher list is ordered by
+choice rank, then by club tenure. Waitlisted
 entries, play-in misses, subject-to-availability leftovers (including every
 Open registration league selection), and temporary sabbatical-fill vacancies are
 resolved after priority registration closes, in the order described in

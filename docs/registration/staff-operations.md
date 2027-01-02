@@ -70,6 +70,18 @@ For standard leagues, staff must process placements in this order:
 Permanent vacancies must be processed before temporary sabbatical-fill
 vacancies.
 
+After priority registration ends and before remaining placement is finished,
+league managers can see a **Potentials** section under the league roster.
+It lists guaranteed fallbacks first, then the top 10 waitlist names who
+registered with the league on their priority list and still have room under
+`min(leagues requested, 2)`, then registrants who chose the league as a third
+or higher choice. A guaranteed fallback who is currently on
+a Tuesday League play-in team also shows a **Tuesday play-in** chip. Third or
+higher rows show the choice rank, such as **3rd choice**, rather than a
+waitlist label. That list is ordered by choice rank, then by club tenure.
+Those seats are filled later by availability in club tenure order. These
+members are not on the roster yet.
+
 ---
 
 ## Waitlist management

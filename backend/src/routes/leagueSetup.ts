@@ -26,6 +26,7 @@ import {
   rosterSpotTypeBodySchema,
   rosterSpotTypeResponseSchema,
   declaredByotTeamListResponseSchema,
+  rosterPotentialsResponseSchema,
   rosterSearchResponseSchema,
   rosterUnassignedResponseSchema,
   sheetCreateBodySchema,
@@ -923,6 +924,42 @@ export async function leagueSetupRoutes(fastify: FastifyInstance) {
         return reply.code(404).send({ error: 'League not found.' });
       }
       return teams;
+    }
+  );
+
+  fastify.get<{ Reply: ApiReply<unknown> }>(
+    '/leagues/:id/roster/potentials',
+    {
+      schema: {
+        tags: ['league-setup'],
+        params: idParamsSchema,
+        response: {
+          200: rosterPotentialsResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const member = request.member;
+      const { id } = request.params as { id: string };
+      const leagueId = parseInt(id, 10);
+
+      if (!member) {
+        return reply.code(401).send({ error: 'Unauthorized' });
+      }
+      if (Number.isNaN(leagueId)) {
+        return reply.code(400).send({ error: 'Invalid league id.' });
+      }
+      if (!(await hasLeagueSetupAccess(member, leagueId))) {
+        return reply.code(403).send({ error: 'Forbidden' });
+      }
+      if (await forbidIfLeagueProcessingHidden(member, leagueId, reply)) return;
+
+      const { loadLeagueRosterPotentials } = await import('../registration/leagueRosterPotentials.js');
+      const potentials = await loadLeagueRosterPotentials(leagueId);
+      if (potentials == null) {
+        return reply.code(404).send({ error: 'League not found.' });
+      }
+      return potentials;
     }
   );
 

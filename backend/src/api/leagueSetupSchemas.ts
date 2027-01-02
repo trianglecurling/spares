@@ -213,6 +213,52 @@ export const declaredByotTeamListResponseSchema = {
   items: declaredByotTeamSchema,
 } as const;
 
+export const rosterPotentialMemberSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    memberId: { type: 'number' },
+    name: { type: 'string' },
+    email: { type: ['string', 'null'] },
+    parentEmail: { type: ['string', 'null'] },
+    guaranteeLabel: {
+      anyOf: [{ type: 'null' }, leaguePriorityGuaranteeLabelSchema],
+    },
+    priorityRank: { type: ['number', 'null'] },
+    inTuesdayPlayIn: { type: 'boolean' },
+    waitlistPosition: { type: ['number', 'null'] },
+    totalExperienceYears: { type: ['number', 'null'] },
+    clubTenure: rosterMemberSchema.properties.clubTenure,
+    previousSessionName: { type: ['string', 'null'] },
+    previousSessionLeagues: { type: 'array', items: { type: 'string' } },
+  },
+  required: [
+    'memberId',
+    'name',
+    'email',
+    'parentEmail',
+    'guaranteeLabel',
+    'priorityRank',
+    'inTuesdayPlayIn',
+    'waitlistPosition',
+    'totalExperienceYears',
+    'clubTenure',
+    'previousSessionName',
+    'previousSessionLeagues',
+  ],
+} as const;
+
+export const rosterPotentialsResponseSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    guaranteedFallbacks: { type: 'array', items: rosterPotentialMemberSchema },
+    waitlistCandidates: { type: 'array', items: rosterPotentialMemberSchema },
+    thirdOrHigherChoices: { type: 'array', items: rosterPotentialMemberSchema },
+  },
+  required: ['guaranteedFallbacks', 'waitlistCandidates', 'thirdOrHigherChoices'],
+} as const;
+
 export const rosterUnassignedResponseSchema = {
   type: 'array',
   items: {
